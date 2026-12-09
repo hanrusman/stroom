@@ -22,6 +22,9 @@ GENERIC_WHO = {"", "host", "gast", "guest", "fan", "self_promo", "luisteraars", 
                "interviewer", "hosts", "co-host", "luisteraar", "listener", "null", "none",
                "onbekend", "unknown"}
 BAD_TITLE_PREFIXES = ("onbekend", "unknown", "untitled", "null", "none")
+# `model` van een vermelding die iemand zelf heeft ingestuurd (POST /inbox/tips).
+# Zulke vermeldingen slaan de ruisfilters en de verificatie over.
+MANUAL_MODEL = "handmatig"
 
 
 def windows(text: str | None) -> list[tuple[int, str]]:

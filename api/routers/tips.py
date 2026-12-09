@@ -1,13 +1,15 @@
-"""Router voor tips: aanbevelingen uit transcripten."""
+"""Router voor tips: aanbevelingen uit transcripten, plus zelf ingestuurde lijsten."""
 
 import time
+from datetime import date
 from typing import Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
-from core.auth import require_user
+from core.auth import require_user, require_user_or_inbox_token
 from core.db import get_async_session
-from services import tips_service
+from services import tips_manual, tips_service
 
 router = APIRouter()
 
@@ -92,3 +94,55 @@ async def list_tip_mentions(
             "mentions": work.get("mentions"),
         }
     raise HTTPException(status_code=404, detail="Tip niet gevonden")
+
+
+class ManualTip(BaseModel):
+    title: str = Field(max_length=300)
+    # Eén van tips_helpers.CATEGORIES (book, film, series, documentary, …).
+    category: str = Field(max_length=40)
+    creator: Optional[str] = Field(None, max_length=300)
+    why: Optional[str] = Field(None, max_length=500)
+    strength: Literal["strong", "medium", "weak"] = "strong"
+    # Alleen nodig als deze tip van iemand anders komt dan de rest van de lijst.
+    recommended_by: Optional[str] = Field(None, max_length=300)
+
+
+class ManualTipsRequest(BaseModel):
+    # De titel is de sleutel van de lijst: dezelfde titel opnieuw insturen vervangt hem.
+    list_title: str = Field(min_length=3, max_length=200)
+    recommended_by: Optional[str] = Field(None, max_length=300)
+    url: Optional[str] = Field(None, max_length=2000)
+    published: Optional[date] = None
+    tips: List[ManualTip] = Field(min_length=1, max_length=tips_manual.MAX_TIPS)
+    # Alleen kijken welke werken al bekend zijn; er wordt niets opgeslagen.
+    dry_run: bool = False
+
+
+@router.post("/inbox/tips")
+async def submit_tips(
+    body: ManualTipsRequest,
+    session=Depends(get_async_session),
+    user=Depends(require_user_or_inbox_token),
+) -> dict:
+    """Stuur zelf een lijst tips in (bv. iemands jaarlijst met favoriete films).
+
+    Onder /inbox/, zodat het ook met het inbox-token kan (X-Stroom-Inbox-Token).
+    Het antwoord zegt per tip of het werk al genoemd was, en als wat.
+    """
+    try:
+        tips = tips_manual.clean_manual_tips(
+            [tip.model_dump() for tip in body.tips], body.recommended_by)
+        result = await tips_manual.submit_list(
+            session,
+            list_title=body.list_title,
+            tips=tips,
+            recommended_by=body.recommended_by,
+            url=body.url,
+            published=body.published,
+            dry_run=body.dry_run,
+        )
+    except tips_manual.ManualTipsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not body.dry_run:
+        _cache.clear()
+    return result
