@@ -146,6 +146,11 @@ categorie) of `other_category` (alleen als iets anders bekend, bv. het boek
 naast de film). `known` telt de afleveringen per categorie, met het oordeel van
 de verificatie (`keep`: `true`, `false`, of `null` als die nog niet is geweest).
 
+Vanaf de Mac kan het met `scripts/tips-insturen.sh lijst.json [--dry-run]`:
+dat stuurt het JSON-bestand in en drukt per tip af of het nieuw is. Het token
+komt uit `$STROOM_INBOX_TOKEN` of uit de macOS-sleutelhanger (dienst
+`stroom-inbox-token`).
+
 Hoe het is opgeslagen (`services/tips_manual.py`):
 
 - Eén vaste bron "Ingestuurde tips" (niet actief, dus nooit gepold; wordt bij de
