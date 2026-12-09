@@ -78,6 +78,16 @@ def test_clean_weigert_met_plek_in_de_lijst(tips, fragment):
     assert fragment in str(exc.value)
 
 
+def test_clean_overleeft_verkeerde_types():
+    with pytest.raises(ManualTipsError) as exc:
+        clean_manual_tips([{"title": 123, "category": "film"}])
+    assert "titel ontbreekt" in str(exc.value)
+    with pytest.raises(ManualTipsError):
+        clean_manual_tips([{"title": "Dune", "category": ["film"]}])
+    out = clean_manual_tips([{"title": "Dune", "category": "film", "why": ["x"], "creator": 5}])
+    assert out[0]["why"] is None and out[0]["creator"] is None
+
+
 def test_clean_laat_korte_en_vreemde_titels_toe():
     # Bij modeluitvoer vallen deze weg als ruis; wie zelf instuurt weet wat hij bedoelt.
     out = clean_manual_tips([_tip("X"), _tip("Unknown"), _tip("M")])
@@ -152,6 +162,12 @@ def test_terugkerende_ad_regel_geldt_niet_voor_ingestuurd():
     assert aggregate(auto, {key: _w()}) == []
     mine = [_m(item=f"lijst{n}", title="Acquired", category="podcast") for n in range(4)]
     assert aggregate(mine, {key: _w()})[0]["episodes"] == 4
+    # Samen: de ad-vermeldingen vallen nog steeds weg, alleen de ingestuurde blijft.
+    out = aggregate(auto + mine[:1], {key: _w()})
+    assert out[0]["episodes"] == 1 and out[0]["sources"] == ["Ingestuurde tips"]
+    # Uit twee shows is het geen vaste ad; dan telt alles.
+    auto[0]["source"] = "Show B"
+    assert aggregate(auto + mine[:1], {key: _w()})[0]["episodes"] == 5
 
 
 def test_label_zonder_aanrader_is_de_bron():

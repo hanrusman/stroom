@@ -154,19 +154,25 @@ komt uit `$STROOM_INBOX_TOKEN` of uit de macOS-sleutelhanger (dienst
 Hoe het is opgeslagen (`services/tips_manual.py`):
 
 - Eén vaste bron "Ingestuurde tips" (niet actief, dus nooit gepold; wordt bij de
-  eerste lijst aangemaakt) met per lijst één item: gearchiveerd, zonder topic,
+  eerste lijst aangemaakt en is te herkennen aan de url `stroom://tips-handmatig`,
+  niet aan zijn naam) met per lijst één item: gearchiveerd, zonder topic,
   type `rss`. Het staat dus niet in de stroom en geen wachtrij of scan pakt het op.
+  Wie het item opent ziet de lijst als tekst.
 - Per tip een rij in `tip_mentions` met `model = 'handmatig'`. Een werk dat ook
   in een aflevering is aangeraden krijgt er zo een vermelding bij, geen tweede kaart.
 - De lijsttitel is de sleutel (los van hoofdletters en leestekens): dezelfde
   titel nog eens insturen vervangt de lijst. Zo verbeter je ook een fout.
 - Een nieuw werk krijgt meteen `tip_works.keep = true`, zodat het
-  verificatiemodel er niet aan komt. Een bestaand oordeel blijft staan.
+  verificatiemodel er niet aan komt. Een bestaand oordeel blijft staan. Haal je
+  een tip uit een lijst, dan verdwijnt die eigen goedkeuring weer, tenzij het
+  werk nog ergens anders genoemd wordt.
 
 Ingestuurde vermeldingen tellen in het overzicht altijd: ze slaan de
 ruisfilters hierboven over, en ze zijn ook zichtbaar als het werk nog niet of
-als ruis is geverifieerd (dan zonder de vermeldingen uit afleveringen). "Door
-wie" is de aanrader zelf, zonder bronnaam erachter.
+als ruis is geverifieerd (dan zonder de vermeldingen uit afleveringen). Voor
+vermeldingen uit afleveringen verandert er niets: een vaste advertentie blijft
+weg, ook als je hetzelfde werk zelf instuurt. "Door wie" is de aanrader zelf,
+zonder bronnaam erachter.
 
 ## Import van de batch-run
 

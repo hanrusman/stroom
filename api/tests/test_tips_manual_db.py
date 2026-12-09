@@ -129,8 +129,8 @@ async def test_nieuwe_lijst_wordt_item_met_vermeldingen(db):
                i.title, i.author, i.media_url, i.processing_status::text, i.status::text,
                to_char(i.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), i.description,
                i.transcript
-        FROM items i JOIN sources s ON s.id = i.source_id WHERE s.name = :n""",
-                        n=tm.MANUAL_SOURCE_NAME)
+        FROM items i JOIN sources s ON s.id = i.source_id WHERE s.url = :u""",
+                        u=tm.MANUAL_SOURCE_URL)
     assert [tuple(r) for r in rows] == [(
         "Ingestuurde tips", False, "rss", res["item_id"], "rss", "article", LIJST, "Barack Obama",
         "https://example.org/obama", "ready", "archived", "2026-12-05",
@@ -212,6 +212,9 @@ async def test_zelfde_titel_opnieuw_vervangt_de_lijst(db):
                         n=tm.MANUAL_SOURCE_NAME) == [(1,)]
     rows = await _fetch(engine, "SELECT title_key FROM tip_mentions ORDER BY title_key")
     assert [r[0] for r in rows] == ["fatherland", "paper tiger"]
+    # De goedkeuring van de geschrapte tips gaat mee weg.
+    rows = await _fetch(engine, "SELECT title_key FROM tip_works ORDER BY title_key")
+    assert [r[0] for r in rows] == ["fatherland", "paper tiger"]
     # Zonder nieuwe datum blijft de eerste publicatiedatum staan.
     assert await _fetch(engine, "SELECT to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') "
                                 "FROM items") == [("2026-12-05",)]
@@ -219,6 +222,41 @@ async def test_zelfde_titel_opnieuw_vervangt_de_lijst(db):
     other = await _submit(maker, _tips("Paper Tiger"), list_title="Favoriete films van 2025")
     assert other["replaced"] is False and other["item_id"] != first["item_id"]
     assert other["tips"][0]["known"] == [{"category": "film", "episodes": 1, "keep": True}]
+
+
+async def test_bron_herkend_aan_url_niet_aan_naam(db):
+    engine, maker = db
+    # Een gewone, actieve bron die toevallig zo heet blijft erbuiten.
+    async with engine.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO sources (kind, name, url, created_at) VALUES "
+            "('rss', :n, 'https://example.org/feed', now() - interval '1 day')"
+        ), {"n": tm.MANUAL_SOURCE_NAME})
+    first = await _submit(maker, _tips("Paper Tiger"))
+    # Hernoemen in de web-UI verandert niets: de volgende lijst komt bij dezelfde bron.
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE sources SET name = 'Eigen lijsten' WHERE url = :u"),
+                           {"u": tm.MANUAL_SOURCE_URL})
+    again = await _submit(maker, _tips("Paper Tiger", "Tony"))
+    assert again["replaced"] is True and again["item_id"] == first["item_id"]
+    rows = await _fetch(engine, "SELECT s.url, s.active, count(i.id) FROM sources s "
+                                "LEFT JOIN items i ON i.source_id = s.id "
+                                "WHERE s.id <> CAST(:show AS uuid) GROUP BY s.id ORDER BY s.url",
+                        show=SHOW)
+    assert [tuple(r) for r in rows] == [
+        ("https://example.org/feed", True, 0), (tm.MANUAL_SOURCE_URL, False, 1)]
+
+
+async def test_opruimen_laat_andermans_oordeel_en_andere_lijsten_staan(db):
+    engine, maker = db
+    await _episode_mention(engine, "tony", "film", keep=True)
+    await _submit(maker, _tips("Tony", "Club Kid", "Fatherland"))
+    await _submit(maker, _tips("Club Kid"), list_title="Favoriete films van 2025")
+    await _submit(maker, _tips("Josephine"))
+    # Tony: oordeel van het verificatiemodel; Club Kid: staat nog in de andere lijst.
+    rows = await _fetch(engine, "SELECT title_key, model FROM tip_works ORDER BY title_key")
+    assert [tuple(r) for r in rows] == [
+        ("club kid", "handmatig"), ("josephine", "handmatig"), ("tony", "cloud-mistral")]
 
 
 async def test_dry_run_schrijft_niets(db):

@@ -86,7 +86,8 @@ def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
     mentions = list(best.values())
 
     qcount: Counter[str] = Counter(
-        quote_key(m["quote"]) for m in mentions if len(quote_key(m["quote"])) >= 25)
+        quote_key(m["quote"]) for m in mentions
+        if not m.get("manual") and len(quote_key(m["quote"])) >= 25)
 
     groups: dict[tuple[str, str], list[dict]] = {}
     for m in mentions:
@@ -139,11 +140,16 @@ def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
                 entry["by_item"][m["item_id"]] = m
 
     # Vaste advertenties: >= 4 items uit één show in een terugkerende categorie.
-    final = {key: entry for key, entry in final.items()
-             if not (entry["category"] in RECURRING_AD_CATEGORIES
-                     and len(entry["by_item"]) >= 4
-                     and len({m["source"] for m in entry["by_item"].values()}) == 1
-                     and not any(m.get("manual") for m in entry["by_item"].values()))}
+    # De regel kijkt alleen naar vermeldingen uit afleveringen; wat iemand zelf
+    # instuurde blijft staan en verandert niets aan het oordeel over de rest.
+    for key, entry in list(final.items()):
+        if entry["category"] not in RECURRING_AD_CATEGORIES:
+            continue
+        auto = [m for m in entry["by_item"].values() if not m.get("manual")]
+        if len(auto) >= 4 and len({m["source"] for m in auto}) == 1:
+            entry["by_item"] = {iid: m for iid, m in entry["by_item"].items() if m.get("manual")}
+            if not entry["by_item"]:
+                del final[key]
 
     if since:
         for entry in final.values():

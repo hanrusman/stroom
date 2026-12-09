@@ -33,9 +33,10 @@ class ManualTipsError(ValueError):
     """Een ingestuurde lijst die niet klopt; de melding gaat terug naar de inzender."""
 
 
-def _clean(value: str | None, limit: int) -> str | None:
-    value = (value or "").strip()
-    return value[:limit] or None
+def _clean(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip()[:limit] or None
 
 
 def clean_manual_tips(raw_tips: list[dict], default_by: str | None = None) -> list[dict]:
@@ -60,13 +61,13 @@ def clean_manual_tips(raw_tips: list[dict], default_by: str | None = None) -> li
         key = title_key(title)
         if not key:
             raise ManualTipsError(f"Tip {n}: '{title}' is geen bruikbare titel")
-        category = (raw.get("category") or "").strip().lower()
+        category = (_clean(raw.get("category"), 40) or "").lower()
         category = ALIAS.get(category, category)
         if category not in CATEGORIES:
             raise ManualTipsError(
                 f"Tip {n} ('{title}'): onbekende categorie '{category}' "
                 f"(kies uit {', '.join(CATEGORIES)})")
-        strength = (raw.get("strength") or "strong").strip().lower()
+        strength = (_clean(raw.get("strength"), 40) or "strong").lower()
         if strength not in WEIGHT:
             raise ManualTipsError(
                 f"Tip {n} ('{title}'): onbekende sterkte '{strength}' (strong, medium of weak)")
@@ -93,7 +94,7 @@ def list_external_id(list_title: str) -> str:
 
 
 def _published_at(published: date | None) -> datetime | None:
-    """Midden op de dag (UTC), zodat de datum in elke tijdzone dezelfde dag blijft."""
+    """Midden op de dag (UTC), zodat de datum in Europese tijdzones dezelfde dag blijft."""
     if published is None:
         return None
     return datetime.combine(published, time(12, 0), tzinfo=timezone.utc)
@@ -157,11 +158,15 @@ def _status(tip: dict, known: list[dict]) -> str:
 
 
 async def _source_id(session) -> str:
-    """Id van de vaste bron; maakt hem de eerste keer aan (niet actief, dus nooit gepold)."""
+    """Id van de vaste bron; maakt hem de eerste keer aan (niet actief, dus nooit gepold).
+
+    De bron is te herkennen aan `MANUAL_SOURCE_URL`, niet aan zijn naam: een
+    gewone bron die toevallig zo heet (of de bron hernoemen) verandert niets.
+    """
     await session.exec(sa_text("SELECT pg_advisory_xact_lock(hashtext('stroom-tips-handmatig'))"))
     row = (await session.exec(sa_text(
-        "SELECT id::text FROM sources WHERE name = :n ORDER BY created_at LIMIT 1"
-    ).bindparams(n=MANUAL_SOURCE_NAME))).first()
+        "SELECT id::text FROM sources WHERE url = :u ORDER BY created_at LIMIT 1"
+    ).bindparams(u=MANUAL_SOURCE_URL))).first()
     if row:
         return row[0]
     row = (await session.exec(sa_text(
@@ -176,10 +181,10 @@ async def _find_list(session, external_id: str) -> str | None:
         """
         SELECT i.id::text FROM items i
         JOIN sources s ON s.id = i.source_id
-        WHERE s.name = :n AND i.external_id = :e
-        ORDER BY i.created_at LIMIT 1
+        WHERE s.url = :u AND i.external_id = :e
+        ORDER BY s.created_at, i.created_at LIMIT 1
         """
-    ).bindparams(n=MANUAL_SOURCE_NAME, e=external_id))).first()
+    ).bindparams(u=MANUAL_SOURCE_URL, e=external_id))).first()
     return row[0] if row else None
 
 
@@ -252,6 +257,18 @@ async def submit_list(session, *, list_title: str, tips: list[dict],
                 """
             ).bindparams(category=tip["category"], title_key=tip["title_key"],
                          title=tip["title"], creator=tip["creator"], model=MANUAL_MODEL))
+        if replaced:
+            # Een tip die uit de lijst is gehaald (bv. een tikfout) laat geen eigen
+            # goedkeuring achter: anders zou een latere vermelding in een aflevering
+            # ongezien als goedgekeurd gelden.
+            await session.exec(sa_text(
+                """
+                DELETE FROM tip_works w
+                WHERE w.model = :model
+                  AND NOT EXISTS (SELECT 1 FROM tip_mentions m
+                                  WHERE m.category = w.category AND m.title_key = w.title_key)
+                """
+            ).bindparams(model=MANUAL_MODEL))
         await session.commit()
 
     out_tips = []
