@@ -98,8 +98,70 @@ overlappende vensters en meerdere modellen leveren hetzelfde citaat anders
 - `POST /admin/cron/tips?max_items=` (intern token/admin) → start de job;
   `GET /admin/cron/tips` → status en resultaat van de laatste run.
 
+- `POST /inbox/tips` → zelf een lijst tips insturen, zie hieronder.
+
 Score = som van sterktes (strong 3, medium 2, weak 1), per aflevering de
 sterkste vermelding.
+
+## Zelf een lijst insturen
+
+Voor aanbevelingen die niet uit een transcript komen: iemands jaarlijst met
+favoriete films, een leeslijst uit een artikel, een rijtje van een vriend.
+
+```
+POST /inbox/tips
+X-Stroom-Inbox-Token: …        (of de sessie-cookie van de web-UI)
+
+{
+  "list_title": "Barack Obama's favoriete films van 2026",
+  "recommended_by": "Barack Obama",
+  "url": "https://…",            // optioneel: waar de lijst vandaan komt
+  "published": "2026-12-05",     // optioneel, anders vandaag
+  "dry_run": false,              // true: alleen kijken wat al bekend is
+  "tips": [
+    {"title": "Paper Tiger", "category": "film", "creator": "James Gray"},
+    {"title": "You Can See Everything", "category": "documentary",
+     "why": "…", "strength": "strong", "recommended_by": "…"}
+  ]
+}
+```
+
+Per tip zijn `title` en `category` verplicht (categorieën als hierboven:
+`book`, `software`, `film`, `series`, `documentary`, `game`, `podcast`, `music`,
+`youtube`, `newsletter`, `comic`, `theatre`, `other`). `strength` is standaard
+`strong`. Maximaal 200 tips per lijst; een tip die niet klopt geeft 400 met de
+plek in de lijst, en dan wordt er niets opgeslagen.
+
+Het antwoord zegt per tip of het werk al genoemd was:
+
+```
+{"item_id": "…", "replaced": false, "total": 2, "new": 1, "dry_run": false,
+ "tips": [{"title": "Paper Tiger", "category": "film", "title_key": "paper tiger",
+           "creator": "James Gray", "status": "known",
+           "known": [{"category": "film", "episodes": 2, "keep": true}]}, …]}
+```
+
+`status` is `new` (nog nergens genoemd), `known` (al genoemd in dezelfde
+categorie) of `other_category` (alleen als iets anders bekend, bv. het boek
+naast de film). `known` telt de afleveringen per categorie, met het oordeel van
+de verificatie (`keep`: `true`, `false`, of `null` als die nog niet is geweest).
+
+Hoe het is opgeslagen (`services/tips_manual.py`):
+
+- Eén vaste bron "Ingestuurde tips" (niet actief, dus nooit gepold; wordt bij de
+  eerste lijst aangemaakt) met per lijst één item: gearchiveerd, zonder topic,
+  type `rss`. Het staat dus niet in de stroom en geen wachtrij of scan pakt het op.
+- Per tip een rij in `tip_mentions` met `model = 'handmatig'`. Een werk dat ook
+  in een aflevering is aangeraden krijgt er zo een vermelding bij, geen tweede kaart.
+- De lijsttitel is de sleutel (los van hoofdletters en leestekens): dezelfde
+  titel nog eens insturen vervangt de lijst. Zo verbeter je ook een fout.
+- Een nieuw werk krijgt meteen `tip_works.keep = true`, zodat het
+  verificatiemodel er niet aan komt. Een bestaand oordeel blijft staan.
+
+Ingestuurde vermeldingen tellen in het overzicht altijd: ze slaan de
+ruisfilters hierboven over, en ze zijn ook zichtbaar als het werk nog niet of
+als ruis is geverifieerd (dan zonder de vermeldingen uit afleveringen). "Door
+wie" is de aanrader zelf, zonder bronnaam erachter.
 
 ## Import van de batch-run
 
@@ -119,7 +181,9 @@ met dezelfde titel verifieert de eerste job daarna zelf (~1.400 werken).
   modelantwoorden, "door wie"-labels.
 - `api/services/tips_aggregate.py` — ruisfilters, `aggregate`, `query_works`.
 - `api/services/tips_service.py` — DB/LLM: scannen, verifiëren, de job.
-- `api/routers/tips.py` — `/tips` en `/tips/mentions` (aggregatie 5 min gecachet,
-  geleegd na elke job).
+- `api/services/tips_manual.py` — zelf ingestuurde lijsten: validatie en opslag.
+- `api/routers/tips.py` — `/tips`, `/tips/mentions` en `/inbox/tips` (aggregatie
+  5 min gecachet, geleegd na elke job en na elke ingestuurde lijst).
 - `web/src/TipsPage.tsx` — de pagina (lamp-icoon in de header, `?tips=1`).
-- Tests: `api/tests/test_tips_pure.py` (unit), `api/tests/test_tips_db.py` (db).
+- Tests: `api/tests/test_tips_pure.py` (unit), `api/tests/test_tips_db.py` (db),
+  `api/tests/test_tips_manual_pure.py` (unit), `api/tests/test_tips_manual_db.py` (db).

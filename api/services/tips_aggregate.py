@@ -56,6 +56,13 @@ def _most_common(values: list[str | None]) -> str | None:
     return Counter(values).most_common(1)[0][0]
 
 
+def _label(m: dict) -> str:
+    """"Door wie"-label; bij een ingestuurde tip de aanrader zelf, zonder bron erachter."""
+    if m.get("manual"):
+        return (m["recommended_by"] or "").strip() or m["source"]
+    return who_label(m["recommended_by"], m["source"])
+
+
 def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
               since: str | None = None) -> list[dict]:
     """Filtert ruis weg en aggregeert mentions per werk tot aanbevelingen.
@@ -63,6 +70,9 @@ def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
     Een werk is (category, title_key): het boek Dune en de film Dune zijn twee
     werken, ook als ze in dezelfde aflevering vallen. `works` is de verificatie,
     gekeyd op diezelfde identiteit.
+
+    Vermeldingen met `manual` (zelf ingestuurd via POST /inbox/tips) tellen
+    altijd: ook zonder goedgekeurde verificatie en langs de ruisfilters heen.
     """
     # Eerst één mention per (item, werk): overlappende vensters en meerdere modellen
     # leveren hetzelfde citaat vaak 2-3× uit dezelfde aflevering, en dat zou de
@@ -86,15 +96,21 @@ def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
     for k, ms in groups.items():
         w = works.get(k)
         if w is None or w.get("keep") is not True:
-            continue
+            # Niet (of als ruis) geverifieerd: alleen wat iemand zelf instuurde telt.
+            ms = [m for m in ms if m.get("manual")]
+            if not ms:
+                continue
+            w = {}
         creator0 = _most_common([m["creator"] for m in ms if m["creator"]])
         title0 = _most_common([m["title"] for m in ms])
         cat0 = k[0]
 
-        flags = [is_promo(m, creator0, qcount) for m in ms]
+        # Ingestuurde vermeldingen zijn nooit reclame: ze slaan de filters over.
+        flags = [not m.get("manual") and is_promo(m, creator0, qcount) for m in ms]
         flagged = Counter(m["source"] for m, f in zip(ms, flags) if f)
         sponsor_in = {src for src, n in flagged.items() if n >= 2}
-        keep = [m for m, f in zip(ms, flags) if not f and m["source"] not in sponsor_in]
+        keep = [m for m, f in zip(ms, flags)
+                if m.get("manual") or (not f and m["source"] not in sponsor_in)]
         if not keep:
             continue
 
@@ -126,7 +142,8 @@ def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
     final = {key: entry for key, entry in final.items()
              if not (entry["category"] in RECURRING_AD_CATEGORIES
                      and len(entry["by_item"]) >= 4
-                     and len({m["source"] for m in entry["by_item"].values()}) == 1)}
+                     and len({m["source"] for m in entry["by_item"].values()}) == 1
+                     and not any(m.get("manual") for m in entry["by_item"].values()))}
 
     if since:
         for entry in final.values():
@@ -139,7 +156,7 @@ def aggregate(mentions: list[dict], works: dict[tuple[str, str], dict],
         ms = list(entry["by_item"].values())
         ms.sort(key=lambda m: m["published"] or "", reverse=True)
         ms.sort(key=lambda m: WEIGHT[m["strength"]], reverse=True)
-        labels = [who_label(m["recommended_by"], m["source"]) for m in ms]
+        labels = [_label(m) for m in ms]
         pubs = [m["published"] for m in ms if m["published"]]
         title = entry["title"]
         out.append({

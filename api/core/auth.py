@@ -157,8 +157,9 @@ async def require_user(request: Request,
     return user
 
 
-# Eigen, smal-gescopet token voor de inbox-router (iOS Shortcut e.d.). Bewust
-# losgekoppeld van STROOM_INTERNAL_TOKEN: dit token kan alléén items insturen.
+# Eigen, smal-gescopet token voor alles onder /inbox/ (iOS Shortcut e.d.). Bewust
+# losgekoppeld van STROOM_INTERNAL_TOKEN: dit token kan alléén insturen, items
+# (/inbox/submit) en lijsten met tips (/inbox/tips).
 INBOX_TOKEN = os.environ.get("STROOM_INBOX_TOKEN", "")
 INBOX_TOKEN_HEADER = "x-stroom-inbox-token"
 

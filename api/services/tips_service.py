@@ -13,6 +13,7 @@ from services.llm_service import parse_llm_json
 from services.tips_prompts import EXTRACT_SYSTEM, VERIFY_SYSTEM
 from services.tips_helpers import (
     CATEGORIES,
+    MANUAL_MODEL,
     WEIGHT,
     clean_tips,
     parse_tips,
@@ -141,7 +142,7 @@ async def load_mentions(session) -> list[dict]:
         """
         SELECT m.item_id::text, m.title_key, m.category, m.title, m.creator,
                m.recommended_by, m.strength, m.why, m.quote,
-               s.name, i.title, to_char(i.published_at, 'YYYY-MM-DD')
+               s.name, i.title, to_char(i.published_at, 'YYYY-MM-DD'), m.model
         FROM tip_mentions m
         JOIN items i ON i.id = m.item_id
         JOIN sources s ON s.id = i.source_id
@@ -162,6 +163,7 @@ async def load_mentions(session) -> list[dict]:
             "source": row[9],
             "episode": row[10],
             "published": row[11],
+            "manual": row[12] == MANUAL_MODEL,
         }
         for row in rows
     ]
