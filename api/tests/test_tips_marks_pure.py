@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from services.tips_helpers import title_key  # noqa: E402
 from services.tips_marks import (  # noqa: E402
-    MarkError, build_advice, clean_situation, flat_key, parse_categories, resolve_work,
+    MarkError, build_advice, clean_situation, flat_key, match_situation, parse_categories,
+    resolve_work,
 )
 
 pytestmark = pytest.mark.unit
@@ -32,7 +33,7 @@ def _m(title, status="want", category="film", **kw) -> dict:
 def test_flat_key_houdt_de_ondertitel():
     assert title_key("Mad Max: Fury Road") == "mad max"
     assert flat_key("Mad Max: Fury Road") == flat_key("mad max fury road") == "mad max fury road"
-    assert flat_key("The Wire") == "wire" and flat_key(None) == ""
+    assert flat_key("The Wire") == flat_key("The-Wire") == "wire" and flat_key(None) == ""
 
 
 def test_parse_categories():
@@ -48,6 +49,23 @@ def test_clean_situation():
     assert clean_situation("  Kickr! ") == "kickr"
     assert clean_situation("Met de kids") == "met de kids"
     assert clean_situation("") is None and clean_situation(None) is None
+
+
+def test_situatie_in_vrije_tekst():
+    known = {"kickr", "bank", "kids", "alleen"}
+    assert match_situation("Kickr", known) == ("kickr", True)
+    assert match_situation("op de Kickr", known) == ("kickr", True)
+    assert match_situation("met de kids", known) == ("kids", True)
+    # Niet te herleiden: de tekst zelf, als nieuwe situatie.
+    assert match_situation("in de trein", known) == ("in de trein", False)
+    assert match_situation("kickr of bank", known) == ("kickr of bank", False)
+    assert match_situation(None, known) == (None, False)
+
+
+def test_resolve_exacte_titel_gaat_voor():
+    works = [_w("Mad Max"), _w("Mad Max: Fury Road")]
+    assert resolve_work("Mad Max Fury Road", "film", [], works)["title"] == "Mad Max: Fury Road"
+    assert resolve_work("mad max", "film", [], works)["title"] == "Mad Max"
 
 
 def test_resolve_vindt_titel_met_en_zonder_ondertitel():
@@ -107,6 +125,16 @@ def test_advies_legt_lijst_gezien_en_kandidaten_naast_elkaar():
     # Kandidaten: alles zonder oordeel binnen de soort.
     assert [c["title"] for c in out["candidates"]] == ["Succession"]
     assert out["candidates"][0]["times_recommended"] == 1
+
+
+def test_advies_situatie_soepel_en_onbekende_situatie_filtert_niet():
+    marks = [_m("Mad Max: Fury Road", situation="kickr"), _m("Babe", situation="kids"),
+             _m("Arrival", note="n" * 400)]
+    titles = lambda **kw: [w["title"] for w in build_advice([], marks, "", **kw)["wishlist"]]  # noqa: E731
+    assert titles(situation="op de Kickr") == ["Mad Max: Fury Road", "Arrival"]
+    assert titles(situation="in de trein") == ["Mad Max: Fury Road", "Babe", "Arrival"]
+    out = build_advice([], marks, "")
+    assert len(out["wishlist"][2]["note"]) == 200
 
 
 def test_advies_zonder_filters_en_met_zoekterm_en_limiet():

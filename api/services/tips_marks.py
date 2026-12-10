@@ -20,6 +20,7 @@ from services.tips_helpers import ALIAS, CATEGORIES, title_key
 STATUSES = ("want", "seen", "skip")
 PROFILE_KEY = "tips_profile"
 MAX_PROFILE_CHARS = 6000
+MAX_LIST = 120  # zoveel titels van de eigen lijst gaan hooguit mee in één advies
 
 # Soorten die bij elkaar horen: wie "film" zegt bij een serie bedoelt de serie.
 GROUPS = {
@@ -44,8 +45,8 @@ def flat_key(title: str | None) -> str:
     """Titel zonder leestekens, mét ondertitel: "Mad Max: Fury Road" en
     "Mad Max Fury Road" geven hetzelfde, waar `title_key` de ondertitel weglaat."""
     t = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode("ascii")
-    t = re.sub(r"^(the|de|het|een|a|an)\s+", "", t.lower().strip())
-    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+    t = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    return re.sub(r"^(the|de|het|een|a|an) ", "", t)
 
 
 def clean_category(value: object) -> str | None:
@@ -61,6 +62,21 @@ def clean_category(value: object) -> str | None:
 def clean_situation(value: object) -> str | None:
     situation = re.sub(r"[^a-z0-9 -]+", "", (_clean(value, 30) or "").lower()).strip()
     return situation or None
+
+
+def match_situation(value: object, known: set[str]) -> tuple[str | None, bool]:
+    """Herken een situatie in vrije tekst: "op de Kickr" is de bestaande "kickr".
+
+    Geeft (situatie, bekend). Onbekend en niet te herleiden: de opgeschoonde
+    tekst zelf, met `bekend = False`.
+    """
+    situation = clean_situation(value)
+    if situation is None or situation in known:
+        return situation, situation is not None
+    hits = [k for k in known if k in situation.split() or situation in k.split()]
+    if len(hits) == 1:
+        return hits[0], True
+    return situation, False
 
 
 def parse_categories(value: str | None) -> set[str] | None:
@@ -98,9 +114,12 @@ def resolve_work(title: str, category: str | None, marks: list[dict],
     key, flat = title_key(title), flat_key(title)
 
     def matches(c: dict) -> bool:
-        return c["title_key"] == key or flat_key(c["title"]) == flat
+        return c["title_key"] == key or (bool(flat) and flat_key(c["title"]) == flat)
 
     found = [c for c in marks if matches(c)] + [c for c in works if matches(c)]
+    # Precies dezelfde titel gaat voor op een titel die alleen op de sleutel lijkt
+    # ("Mad Max" naast "Mad Max: Fury Road").
+    found.sort(key=lambda c: flat_key(c["title"]) != flat)
     if category:
         for allowed in ((category,), _group_of(category)):
             for c in found:
@@ -162,20 +181,22 @@ async def set_mark(session, marks: list[dict], works: list[dict], *, title: str,
         return {**work, "status": None, "situation": None, "note": None, "known_tip": known}
 
     # Situatie en notitie blijven staan als ze nu niet worden meegegeven: "gezien"
-    # zeggen over iets van de Kickr-lijst wist niet waar het bij hoorde.
-    situation = clean_situation(situation) or (old or {}).get("situation")
-    note = _clean(note, 300) or (old or {}).get("note")
-    await session.exec(sa_text(
+    # zeggen over iets van de Kickr-lijst wist niet waar het bij hoorde. Dat regelt
+    # de database, zodat het ook klopt als de rij intussen is veranderd.
+    situation, _ = match_situation(situation, {m["situation"] for m in marks if m["situation"]})
+    row = (await session.exec(sa_text(
         """
         INSERT INTO tip_marks (category, title_key, title, creator, status, situation, note)
         VALUES (:c, :k, :title, :creator, :status, :situation, :note)
         ON CONFLICT (category, title_key) DO UPDATE
             SET title = EXCLUDED.title, creator = EXCLUDED.creator, status = EXCLUDED.status,
-                situation = EXCLUDED.situation, note = EXCLUDED.note, updated_at = now()
+                situation = COALESCE(EXCLUDED.situation, tip_marks.situation),
+                note = COALESCE(EXCLUDED.note, tip_marks.note), updated_at = now()
+        RETURNING situation, note
         """
     ).bindparams(**ident, title=work["title"], creator=work["creator"], status=status,
-                 situation=situation, note=note))
-    mark = {**work, "status": status, "situation": situation, "note": note}
+                 situation=situation, note=_clean(note, 300)))).first()
+    mark = {**work, "status": status, "situation": row[0], "note": row[1]}
     marks.insert(0, mark)
     return {**mark, "known_tip": known}
 
@@ -185,8 +206,12 @@ async def get_profile(session) -> str:
         "SELECT value FROM app_settings WHERE key = :k").bindparams(k=PROFILE_KEY))).first()
     value = row[0] if row else None
     if isinstance(value, str):
-        value = json.loads(value)
-    return (value or {}).get("text") or ""
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return ""
+    text = value.get("text") if isinstance(value, dict) else None
+    return text if isinstance(text, str) else ""
 
 
 async def set_profile(session, text: str) -> str:
@@ -221,7 +246,11 @@ def build_advice(works: list[dict], marks: list[dict], profile: str, *,
     - `candidates`: tips zonder oordeel, vaakst aangeraden eerst; met `q` alleen
       wat daarop past (titel, maker, aanrader, bron of reden).
     """
-    situation = clean_situation(situation)
+    # Een situatie die niet te herleiden is filtert niet: liever de hele lijst
+    # (met de situatie erbij) dan een lege.
+    situation, known = match_situation(situation, {m["situation"] for m in marks if m["situation"]})
+    if not known:
+        situation = None
     by_key = {(w["category"], w["title_key"]): w for w in works}
 
     def wanted(category: str) -> bool:
@@ -237,11 +266,13 @@ def build_advice(works: list[dict], marks: list[dict], profile: str, *,
             w = by_key.get((m["category"], m["title_key"])) or {}
             wishlist.append({
                 "title": m["title"], "creator": m["creator"] or w.get("creator"),
-                "category": m["category"], "situation": m["situation"], "note": m["note"],
+                "category": m["category"], "situation": m["situation"],
+                "note": _short(m["note"], 200),
                 "recommended_by": (w.get("who") or [])[:3], "why": _short(w.get("blurb"), 160)})
         elif m["status"] == "seen":
-            seen.append({"title": m["title"], "category": m["category"], "note": m["note"]})
-        else:
+            seen.append({"title": m["title"], "category": m["category"],
+                         "note": _short(m["note"], 200)})
+        elif m["status"] == "skip":
             skipped.append(m["title"])
 
     marked = {(m["category"], m["title_key"]) for m in marks}
@@ -265,7 +296,7 @@ def build_advice(works: list[dict], marks: list[dict], profile: str, *,
     return {
         "profile": profile,
         "situations": sorted({m["situation"] for m in marks if m["situation"]}),
-        "wishlist": wishlist,
+        "wishlist": wishlist[:MAX_LIST],
         "seen": seen[:80],
         "skipped": skipped[:80],
         "candidates": candidates,

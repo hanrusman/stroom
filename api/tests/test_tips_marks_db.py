@@ -100,6 +100,17 @@ async def test_oordeel_vastleggen_bijwerken_en_weghalen(db):
     assert await _rows(engine) == [
         ("film", "mad max", "Mad Max: Fury Road", "George Miller", "seen", "kickr", "top")]
 
+    # Een situatie in gewone woorden komt bij de bestaande uit.
+    async with maker() as s:
+        res = await tips_router.tips_mark(
+            _req(title="Dune", status="want", category="film", situation="op de Kickr"), session=s)
+        assert res["situation"] == "kickr"
+        res = await tips_router.tips_mark(
+            _req(title="Dune", status="want", category="film", situation="In de trein"), session=s)
+        assert res["situation"] == "in de trein"
+        await tips_router.tips_mark(_req(title="Dune", status="clear", category="film"), session=s)
+    assert [r[2] for r in await _rows(engine)] == ["Mad Max: Fury Road"]
+
     async with maker() as s:
         res = await tips_router.tips_mark(_req(title="Mad Max", status="clear"), session=s)
     assert res["status"] is None and await _rows(engine) == []
