@@ -174,6 +174,40 @@ vermeldingen uit afleveringen verandert er niets: een vaste advertentie blijft
 weg, ook als je hetzelfde werk zelf instuurt. "Door wie" is de aanrader zelf,
 zonder bronnaam erachter.
 
+## Eigen oordeel en advies
+
+Hoe vaak iets is aangeraden zegt weinig over wat Han zelf wil zien. Daarom
+houdt Stroom zijn eigen oordeel bij, en een smaakprofiel in gewone taal.
+Okavango gebruikt beide om op "wat kijk ik vanavond?" één aanrader te geven
+(`get_stroom_tips` en `mark_stroom_tip` daar).
+
+- `tip_marks` (migratie 031): één rij per werk, `status` `want` (wil ik zien of
+  lezen), `seen` (ken ik al) of `skip` (niks voor mij), met optioneel een
+  `situation` (vrij, bv. `kickr`, `bank`, `kids`, `alleen`) en een `note`.
+  Een oordeel staat los van vermeldingen: ook iets dat nooit als tip is genoemd
+  kan erin.
+- Het smaakprofiel staat in `app_settings` onder `tips_profile`.
+
+Alles onder `/internal/`, dus alleen met het internal token:
+
+- `GET /internal/tips/advice?category=&situation=&q=&limit=` →
+  `{profile, situations, wishlist, seen, skipped, candidates}`. `category` is
+  een soort (`kijken`, `lezen`, `luisteren`, `spelen`), categorieën met komma's,
+  of leeg voor alles. `wishlist` is de eigen lijst (met `situation` alleen wat
+  daarbij hoort of nergens is ingedeeld), `candidates` zijn tips zonder oordeel,
+  vaakst aangeraden eerst, met `q` gefilterd.
+- `POST /internal/tips/mark` `{title, status, category?, situation?, note?}` →
+  legt één oordeel vast; `status: "clear"` haalt het weg. `POST
+  /internal/tips/marks` `{marks: [...]}` doet een hele lijst, alles of niets.
+- `GET` en `PUT /internal/tips/profile` `{text}` → het smaakprofiel.
+
+De titel hoeft niet letterlijk te kloppen: "mad max fury road" vindt
+*Mad Max: Fury Road*, en wie `film` zegt bij een serie komt bij de serie uit.
+Het boek en de film met dezelfde titel blijven twee werken; zonder categorie
+vraagt Stroom dan welke bedoeld is. Een titel die niet in de tips staat heeft
+een categorie nodig. Situatie en notitie blijven staan als een later oordeel ze
+niet meegeeft.
+
 ## Import van de batch-run
 
 `api/scripts/import_tips.py` leest de ruwe venster-uitvoer (JSONL per model:
@@ -193,8 +227,10 @@ met dezelfde titel verifieert de eerste job daarna zelf (~1.400 werken).
 - `api/services/tips_aggregate.py` — ruisfilters, `aggregate`, `query_works`.
 - `api/services/tips_service.py` — DB/LLM: scannen, verifiëren, de job.
 - `api/services/tips_manual.py` — zelf ingestuurde lijsten: validatie en opslag.
+- `api/services/tips_marks.py` — eigen oordeel, smaakprofiel en het advies voor Okavango.
 - `api/routers/tips.py` — `/tips`, `/tips/mentions` en `/inbox/tips` (aggregatie
   5 min gecachet, geleegd na elke job en na elke ingestuurde lijst).
 - `web/src/TipsPage.tsx` — de pagina (lamp-icoon in de header, `?tips=1`).
 - Tests: `api/tests/test_tips_pure.py` (unit), `api/tests/test_tips_db.py` (db),
-  `api/tests/test_tips_manual_pure.py` (unit), `api/tests/test_tips_manual_db.py` (db).
+  `api/tests/test_tips_manual_pure.py` (unit), `api/tests/test_tips_manual_db.py` (db),
+  `api/tests/test_tips_marks_pure.py` (unit), `api/tests/test_tips_marks_db.py` (db).

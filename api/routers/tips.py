@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from core.auth import require_user, require_user_or_inbox_token
 from core.db import get_async_session
-from services import tips_manual, tips_service
+from services import tips_manual, tips_marks, tips_service
 
 router = APIRouter()
 
@@ -146,3 +146,98 @@ async def submit_tips(
     if not body.dry_run:
         _cache.clear()
     return result
+
+
+# ---------------------------------------------------------------------------
+# Eigen oordeel en advies, machine-to-machine (Okavango, internal token).
+# Alles onder /internal/ is in de middleware al door het token afgeschermd.
+# ---------------------------------------------------------------------------
+
+class MarkRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    # want = wil ik zien/lezen, seen = gezien, skip = niks voor mij, clear = oordeel weg.
+    status: Literal["want", "seen", "skip", "clear"]
+    category: Optional[str] = Field(None, max_length=40)
+    situation: Optional[str] = Field(None, max_length=30)
+    note: Optional[str] = Field(None, max_length=300)
+
+
+class MarksRequest(BaseModel):
+    marks: List[MarkRequest] = Field(min_length=1, max_length=300)
+
+
+class ProfileRequest(BaseModel):
+    text: str = Field(max_length=tips_marks.MAX_PROFILE_CHARS)
+
+
+@router.get("/internal/tips/advice")
+async def tips_advice(
+    category: Optional[str] = Query(None, max_length=200),
+    situation: Optional[str] = Query(None, max_length=30),
+    q: Optional[str] = Query(None, max_length=200),
+    limit: int = Query(30, ge=0, le=80),
+    session=Depends(get_async_session),
+) -> dict:
+    """Smaakprofiel, eigen lijst en tips zonder oordeel, om een aanrader uit te kiezen.
+
+    `category` is een soort (kijken, lezen, luisteren, spelen), één of meer
+    categorieën met komma's, of leeg voor alles.
+    """
+    try:
+        categories = tips_marks.parse_categories(category)
+    except tips_marks.MarkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    works = await _aggregated_works(session, None)
+    marks = await tips_marks.load_marks(session)
+    profile = await tips_marks.get_profile(session)
+    return tips_marks.build_advice(works, marks, profile, categories=categories,
+                                   situation=situation, q=q, limit=limit)
+
+
+@router.post("/internal/tips/mark")
+async def tips_mark(body: MarkRequest, session=Depends(get_async_session)) -> dict:
+    """Leg één oordeel vast: wil ik zien, gezien, niks voor mij, of haal het weg."""
+    return (await _save_marks(session, [body]))[0]
+
+
+@router.post("/internal/tips/marks")
+async def tips_marks_bulk(body: MarksRequest, session=Depends(get_async_session)) -> dict:
+    """Leg een hele lijst oordelen vast; bij één fout wordt er niets opgeslagen."""
+    saved = await _save_marks(session, body.marks)
+    return {"saved": len(saved), "marks": saved}
+
+
+async def _save_marks(session, requests: List[MarkRequest]) -> List[dict]:
+    works = await _aggregated_works(session, None)
+    marks = await tips_marks.load_marks(session)
+    saved = []
+    try:
+        for n, req in enumerate(requests, start=1):
+            try:
+                saved.append(await tips_marks.set_mark(
+                    session, marks, works, title=req.title, status=req.status,
+                    category=req.category, situation=req.situation, note=req.note))
+            except tips_marks.MarkError as exc:
+                prefix = f"Oordeel {n}: " if len(requests) > 1 else ""
+                raise HTTPException(status_code=400, detail=prefix + str(exc))
+    except HTTPException:
+        await session.rollback()
+        raise
+    await session.commit()
+    return saved
+
+
+@router.get("/internal/tips/profile")
+async def tips_profile_get(session=Depends(get_async_session)) -> dict:
+    return {"text": await tips_marks.get_profile(session)}
+
+
+@router.put("/internal/tips/profile")
+async def tips_profile_put(body: ProfileRequest, session=Depends(get_async_session)) -> dict:
+    """Vervang het smaakprofiel (één tekst, in gewone taal)."""
+    try:
+        text = await tips_marks.set_profile(session, body.text)
+    except tips_marks.MarkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await session.commit()
+    return {"text": text}
