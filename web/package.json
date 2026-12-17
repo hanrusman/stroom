@@ -20,7 +20,7 @@
     "@vitejs/plugin-react": "^5.0.4",
     "dompurify": "^3.4.2",
     "dotenv": "^17.2.3",
-    "express": "^4.21.2",
+    "express": "^4.22.3",
     "lucide-react": "^0.546.0",
     "marked": "^18.0.2",
     "motion": "^12.23.24",
