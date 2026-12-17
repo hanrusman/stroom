@@ -1,0 +1,87 @@
+name: Dependabot auto-merge
+
+# Zet GitHubs auto-merge aan op Dependabot-PR's met alleen patch- en
+# minor-updates in api/ (pip) en web/ (npm). GitHub mergt dan zodra de twee
+# CI-checks groen zijn. Uitleg en pauzeren: docs/updates.md.
+#
+# Bewust `pull_request` en geen `pull_request_target` of `workflow_run`: deze
+# repo is publiek en er wordt hier nooit code uit een PR uitgecheckt.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  automerge:
+    name: Auto-merge van veilige updates
+    # Alleen PR's van Dependabot zelf, alleen na een push van Dependabot zelf,
+    # en alleen voor de mappen die de CI echt test. Docker, GitHub Actions en
+    # embed/ blijven handwerk.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.head_ref, 'dependabot/pip/api/') ||
+       startsWith(github.head_ref, 'dependabot/npm_and_yarn/web/'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # nodig om te mergen
+      pull-requests: write   # nodig om auto-merge aan of uit te zetten
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      # Controleert ook dat de PR en de eerste commit echt van Dependabot komen.
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # Elke afhankelijkheid moet aantoonbaar patch of minor zijn. Onbekend
+      # (lege update-type) telt als major.
+      - id: oordeel
+        name: Beoordelen
+        env:
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+        run: |
+          jq -r '.[] | "\(.dependencyName): \(.prevVersion) -> \(.newVersion) \(.updateType)"' <<<"$DEPS"
+          if jq -e 'length > 0 and all(.[]; .updateType == "version-update:semver-patch"
+                                         or .updateType == "version-update:semver-minor")' <<<"$DEPS" >/dev/null
+          then echo "veilig=true" >>"$GITHUB_OUTPUT"
+          else echo "veilig=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Auto-merge aanzetten
+        if: steps.oordeel.outputs.veilig == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          # Zonder verplichte checks mergt `gh pr merge --auto` meteen, ook als
+          # de CI nog loopt. Daarom eerst nagaan dat beide checks verplicht zijn.
+          verplicht=$(gh api "repos/$GH_REPO/branches/$BASE" \
+            --jq '.protection.required_status_checks.contexts // [] | .[]')
+          for check in "API (ruff + unit tests)" "Web (typecheck + build)"; do
+            if ! grep -qxF "$check" <<<"$verplicht"; then
+              echo "::error::'$check' is geen verplichte check op $BASE; niet gemerged (zie docs/updates.md)."
+              exit 1
+            fi
+          done
+          gh pr merge "$PR" --auto --merge --match-head-commit "$HEAD_SHA"
+
+      # Een PR kan na een rebase van inhoud veranderen: dan de eerder gezette
+      # auto-merge weer intrekken.
+      - name: Auto-merge intrekken
+        if: steps.oordeel.outputs.veilig != 'true'
+        run: |
+          aan=$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$aan" = "true" ]; then
+            gh pr merge "$PR" --disable-auto
+          fi
+          echo "::notice::Blijft staan voor handmatige beoordeling."

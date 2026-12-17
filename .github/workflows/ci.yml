@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Een automatische merge start geen push-run (GitHub doet dat niet voor zijn
+  # eigen GITHUB_TOKEN). Deze dagelijkse run toetst main alsnog.
+  schedule:
+    - cron: "23 21 * * *"  # UTC
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -53,6 +57,25 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt ruff==0.16.10
       - run: ruff check .
       - run: pytest -m "unit or db"
+      # Uitrollen op strongbad bouwt dit image. Een update die alleen daar
+      # breekt (wheel, systeempakket, opstartcode) moet hier al rood worden.
+      - name: Docker-image bouwen
+        run: docker build -t stroom-api:ci .
+      - name: Zware imports laden in het image
+        # Deze worden in de code pas bij gebruik geïmporteerd.
+        run: >-
+          docker run --rm stroom-api:ci
+          python -c "import kokoro_onnx, soundfile, trafilatura, lxml_html_clean, pgvector.sqlalchemy"
+      - name: Image opstarten en /health opvragen
+        run: |
+          docker run -d --name stroom-api --network host \
+            -e DATABASE_URL -e ASYNC_DATABASE_URL -e LITELLM_MASTER_KEY stroom-api:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs stroom-api
+          exit 1
 
   web:
     name: Web (typecheck + build)
@@ -69,4 +92,5 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build

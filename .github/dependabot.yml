@@ -1,0 +1,113 @@
+# Wekelijkse versie-updates. Wat daarvan vanzelf mergt staat in
+# .github/workflows/dependabot-automerge.yml; uitleg in docs/updates.md.
+#
+# `cooldown` en `ignore` met `update-types` gelden alleen voor versie-updates.
+# Beveiligingsupdates komen dus meteen, ook voor wat hier op handmatig staat.
+#
+# Bewust niet opgenomen: deploy/voicestudio. Dat GPU-image zit met een digest
+# vast aan een geteste release en het Dockerfile patcht de upstream-broncode;
+# alleen op strongbad is te zien of een nieuwe versie nog werkt.
+
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /api
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Amsterdam
+    # Een kapotte of kwaadaardige release is meestal binnen een paar dagen
+    # ingetrokken; zo lang wachten we.
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+    groups:
+      api-klein:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Amsterdam
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+    groups:
+      web-klein:
+        update-types: [minor, patch]
+
+  # embed: de CI test deze service niet en hij wordt niet vanzelf uitgerold,
+  # dus niets hiervan mergt automatisch.
+  - package-ecosystem: pip
+    directory: /embed
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Amsterdam
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+    # De runtime-eisen zijn ruime bereiken die bij elke build het nieuwste
+    # pakken; alleen melden als een release daar buiten valt.
+    versioning-strategy: increase-if-necessary
+    groups:
+      embed-klein:
+        update-types: [minor, patch]
+    ignore:
+      # ML-stapel: het int8-model hangt af van precies deze versies (zie
+      # embed/requirements-export.txt). Bijwerken = opnieuw exporteren en meten.
+      - dependency-name: "optimum*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+      - dependency-name: "transformers"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+      - dependency-name: "onnx"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+      - dependency-name: "onnxruntime"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+
+  - package-ecosystem: docker
+    directories: [/api, /embed]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Amsterdam
+    cooldown:
+      default-days: 5
+    ignore:
+      # De Python-versie kies je zelf: api/Dockerfile en ci.yml moeten gelijk
+      # blijven, en voor embed moeten er wheels van de ML-pakketten zijn.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Amsterdam
+    cooldown:
+      default-days: 5
+    groups:
+      actions-klein:
+        update-types: [minor, patch]
