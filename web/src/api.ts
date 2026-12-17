@@ -319,6 +319,13 @@ export async function fetchFilteredItems(opts: {
   return r.json();
 }
 
+// Voor jou: best gescoorde items van de laatste `days` dagen over alle topics,
+// met een maximum per bron (api/routers/for_you.py).
+export async function fetchForYou(days: number): Promise<HuygensItem[]> {
+  const r = await apiFetch(`/api/for-you?days=${days}`);
+  return r.json();
+}
+
 export interface SourceDetail {
   id: string;
   name: string;

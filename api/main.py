@@ -45,6 +45,7 @@ from services import tips_service
 from services import podcast_converter
 from routers import podcast_tests as podcast_tests_router
 from routers import reading_queue as reading_queue_router
+from routers import for_you as for_you_router
 
 
 # --- Queue tunables ---
@@ -591,6 +592,7 @@ app.include_router(tips_router.router)
 app.include_router(research_router.router)
 app.include_router(podcast_tests_router.router)
 app.include_router(reading_queue_router.router)
+app.include_router(for_you_router.router)
 
 
 # --- Auth routes ---
