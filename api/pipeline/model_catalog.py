@@ -89,6 +89,12 @@ def stroom_name_for_alias(alias: str) -> str:
     return e.name if e else alias
 
 
+def is_local_alias(alias: str) -> bool:
+    """Draait deze LiteLLM-alias op het eigen model van strongbad?"""
+    e = BY_ALIAS.get(alias)
+    return e is not None and e.category == "local"
+
+
 def is_embedding_alias(alias: str) -> bool:
     """Embeddings horen niet thuis in de chat-/digest-keuze."""
     e = BY_ALIAS.get(alias)

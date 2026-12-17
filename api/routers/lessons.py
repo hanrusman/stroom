@@ -286,6 +286,7 @@ async def distill_more_lessons(item_id: str,
         f"Tekst:\n{body_text[:18000]}"
     )
 
+    # Geen denkstand: JSON, maar de lessen zelf zijn Nederlands proza.
     raw = await _llm(request).call_llm(
         model_alias,
         [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}],
@@ -362,6 +363,7 @@ async def expand_lesson(lesson_id: str,
         f"Bron: '{i_title}'\n\nLes — **{l_title}**: {l_body}\n\nBrontekst (fragment):\n{context[:18000]}"
     )
 
+    # Geen denkstand: Nederlands proza, dus de host-standaard.
     expansion = await _llm(request).call_llm(
         model_alias,
         [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}],
@@ -484,6 +486,7 @@ async def _run_lessons_digest_generation(window_hours: int, rating: int, model_a
             client = httpx.AsyncClient(timeout=300.0)
             try:
                 llm = _LS(client)
+                # Geen denkstand: Nederlands proza, dus de host-standaard.
                 markdown = await llm.call_llm(
                     model_alias,
                     [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}],
