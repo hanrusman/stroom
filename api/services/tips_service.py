@@ -47,6 +47,11 @@ __all__ = [
 MAX_CONCURRENCY = 2
 EXTRACT_TIMEOUT = 180.0
 VERIFY_BATCH = 40
+# Mistral Large 4 denkt eerst na, en die tokens tellen mee in max_tokens. Bij
+# een proefbatch van 40 werken ging met 3000 alles op aan nadenken (finish
+# 'length', geen JSON); een tweede keer was 1155 genoeg. Het antwoord zelf is
+# klein: alleen de uitzonderingen (drop/fix).
+VERIFY_MAX_TOKENS = 8192
 MIN_VERIFY_SCORE = 2
 
 _sem = asyncio.Semaphore(MAX_CONCURRENCY)
@@ -82,8 +87,12 @@ def tips_model() -> str:
 
 
 def verify_model() -> str:
-    """Modelnaam voor het verifiëren van werken."""
-    return os.environ.get("TIPS_VERIFY_MODEL", "cloud-mistral")
+    """Modelnaam voor het verifiëren van werken.
+
+    Bewust een andere familie dan de extractie. `cloud-mistral` (Large 3) is op
+    2026-11-16 uit LiteLLM gehaald; tot 2026-12-17 gaf elke verificatie daardoor
+    een 400 en werd de batch stil overgeslagen."""
+    return os.environ.get("TIPS_VERIFY_MODEL", "cloud-mistral-4")
 
 
 def max_items_default() -> int:
@@ -392,7 +401,8 @@ async def verify_new_works(
         content = "\n".join(lines)
         try:
             data = await _llm_json(
-                llm, model, VERIFY_SYSTEM, content, max_tokens=3000, timeout=300
+                llm, model, VERIFY_SYSTEM, content,
+                max_tokens=VERIFY_MAX_TOKENS, timeout=300
             )
             verdicts = parse_verify(json.dumps(data), batch)
         except Exception as exc:

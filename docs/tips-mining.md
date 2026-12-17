@@ -46,7 +46,9 @@ nieuwste eerst; `failed` items opnieuw na 24 uur, maximaal 3 pogingen.
 
 - `TIPS_MODEL` (default `cloud-gemma`): extractie. In de batch-run even goed
   als mistral, ~4× goedkoper, snel.
-- `TIPS_VERIFY_MODEL` (default `cloud-mistral`): verificatie.
+- `TIPS_VERIFY_MODEL` (default `cloud-mistral-4`): verificatie. Een denkmodel,
+  daarom ruim `max_tokens` (`VERIFY_MAX_TOKENS`). De alias `cloud-mistral`
+  (Large 3) bestaat sinds 2026-11-16 niet meer.
 - Een lokaal model (`stroom-bulk`) kan via de env-var, maar was in de
   batch-run te traag voor bulkwerk (~34 s per venster).
 - Max 2 gelijktijdige LLM-calls (Ollama Cloud geeft 429 "too many concurrent
