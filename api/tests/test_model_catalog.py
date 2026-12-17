@@ -4,7 +4,9 @@ Labels en `hidden` staan in vps-stacks/litellm/config.yaml (model_info); Stroom
 leest ze alleen. Payloads hieronder volgen de vorm van LiteLLM 1.83.
 """
 import sys
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
 sys.path.insert(0, "/app")
@@ -66,6 +68,11 @@ class TestNaamvertaling:
     def test_cloud_alias_is_zijn_eigen_naam(self):
         assert stroom_name_for_alias("cloud-mistral") == "cloud-mistral"
 
+    def test_lokale_maten_houden_hun_alias_als_naam(self):
+        from pipeline.digest_model_map import resolve_model
+        for alias in ("lokaal-klein", "lokaal-midden", "lokaal-groot"):
+            assert stroom_name_for_alias(alias) == alias == resolve_model(alias)
+
     def test_embeddings_herkend(self):
         assert is_embedding_alias("stroom-embed")
         assert is_embedding_alias("iets-embed-v2")
@@ -92,3 +99,20 @@ class TestUitgefaseerd:
         from pipeline.digest_model_map import replace_retired
         assert replace_retired("cloud-qwen-coder") == "cloud-kimi-code"
         assert replace_retired("opus") == "opus"
+
+
+async def test_modellijst_toont_lokale_maten_als_lokaal(monkeypatch):
+    """GET /admin/models: lokaal-* hoort niet als cloud in de keuze te staan."""
+    from routers import settings as settings_router
+
+    monkeypatch.setattr(settings_router, "_health_cache", {"ts": 0.0, "status": {}})
+    payload = {"data": [_dep("stroom-bulk"), _dep("lokaal-groot"),
+                        _dep("lokaal-klein", hidden=True), _dep("cloud-kimi")]}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload))) as client:
+        state = SimpleNamespace(http_client=client, llm_client=client)
+        models = await settings_router.list_models(
+            SimpleNamespace(app=SimpleNamespace(state=state)), user=None)
+    assert [(m.name, m.category, m.hidden) for m in models] == [
+        ("qwen", "local", False), ("lokaal-groot", "local", False),
+        ("lokaal-klein", "local", True), ("cloud-kimi", "cloud", False)]

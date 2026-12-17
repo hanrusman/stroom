@@ -206,6 +206,7 @@ async def _run_digest_generation_inner(topic_id: str, topic_name: str, slug: str
             last_err: Optional[Exception] = None
             for attempt in range(2):
                 try:
+                    # Geen denkstand: Nederlands proza, dus de host-standaard.
                     markdown = await llm_service.call_llm(llm_alias, [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},

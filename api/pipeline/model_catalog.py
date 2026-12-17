@@ -29,6 +29,11 @@ MODEL_CATALOG = [
     # Stroom-naam ≠ alias → vertaling nodig. Cloud-modellen via Ollama Turbo
     # gebruiken hun alias als naam en hoeven hier niet te staan.
     CatalogEntry("qwen", "stroom-bulk", "local"),
+    # Zelfde lokale Qwen4 met een vaste maat; stroom-bulk kiest zelf op lengte.
+    # Naam = alias, maar ze staan hier omdat een onbekende alias als cloud telt.
+    CatalogEntry("lokaal-klein", "lokaal-klein", "local"),
+    CatalogEntry("lokaal-midden", "lokaal-midden", "local"),
+    CatalogEntry("lokaal-groot", "lokaal-groot", "local"),
     CatalogEntry("sonnet", "stroom-sonnet", "cloud", flaky=True),
     CatalogEntry("opus", "stroom-deep", "cloud", flaky=True),
     CatalogEntry("long", "stroom-long-context", "cloud", flaky=True),
@@ -87,6 +92,12 @@ def stroom_name_for_alias(alias: str) -> str:
     """LiteLLM-alias → Stroom-naam. Onbekende alias → identiteit (cloud-conventie)."""
     e = BY_ALIAS.get(alias)
     return e.name if e else alias
+
+
+def is_local_alias(alias: str) -> bool:
+    """Draait deze LiteLLM-alias op het eigen model van strongbad?"""
+    e = BY_ALIAS.get(alias)
+    return e is not None and e.category == "local"
 
 
 def is_embedding_alias(alias: str) -> bool:

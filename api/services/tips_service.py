@@ -106,6 +106,7 @@ async def _llm_json(
     for attempt in range(6):
         try:
             async with _sem:
+                # Geen denkstand: aanrader of reclame vraagt een oordeel, niet alleen een label.
                 raw = await llm.call_llm(
                     model,
                     [

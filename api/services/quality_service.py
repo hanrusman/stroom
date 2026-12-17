@@ -142,6 +142,7 @@ class QualityService:
                 messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
                 temperature=0.1,
                 timeout=QUALITY_LLM_TIMEOUT_SEC,
+                reasoning_effort="none",  # één cijfer als antwoord: nadenken kost alleen tijd
             )
             match = re.search(r"\b([1-9]|10)\b", response.strip())
             if match:

@@ -140,14 +140,16 @@ class Truncated(Exception):
 
 
 async def _one_call(llm, model: str, messages: list[dict], *, as_json: bool, max_tokens: int,
-                    timeout: float, temperature: float, usage: Optional[Usage]) -> str:
+                    timeout: float, temperature: float, usage: Optional[Usage],
+                    reasoning_effort: Optional[str] = None) -> str:
     async with _sem_for(model):
         t0 = time.monotonic()  # binnen de semafoor: wachttijd telt niet als rekentijd
         meta: dict = {}
         try:
             raw = await llm.call_llm(model, messages, temperature=temperature,
                                      response_format="json_object" if as_json else "text",
-                                     timeout=timeout, max_tokens=max_tokens, meta=meta)
+                                     timeout=timeout, max_tokens=max_tokens, meta=meta,
+                                     reasoning_effort=reasoning_effort)
         except Exception:
             if usage:
                 usage.note(model, False, time.monotonic() - t0)
@@ -162,7 +164,8 @@ async def _one_call(llm, model: str, messages: list[dict], *, as_json: bool, max
 async def llm_call(llm, models: list[str], system: str, user: str, *,
                    as_json: bool, max_tokens: int, timeout: float,
                    usage: Optional[Usage] = None, temperature: float = 0.2,
-                   attempts: int = 4, continuations: int = 2) -> tuple[Any, str]:
+                   attempts: int = 4, continuations: int = 2,
+                   reasoning_effort: Optional[str] = None) -> tuple[Any, str]:
     """Probeer de modellen op volgorde. Per model: retries bij 429/5xx/netwerk
     en één herkansing bij kapotte JSON. Een afgekapte tekst wordt tot
     `continuations` keer doorgeschreven; afgekapte JSON telt als kapot.
@@ -175,7 +178,8 @@ async def llm_call(llm, models: list[str], system: str, user: str, *,
             try:
                 try:
                     raw = await _one_call(llm, model, base, as_json=as_json, max_tokens=max_tokens,
-                                          timeout=timeout, temperature=temperature, usage=usage)
+                                          timeout=timeout, temperature=temperature, usage=usage,
+                                          reasoning_effort=reasoning_effort)
                 except Truncated as t:
                     if as_json:
                         raise json.JSONDecodeError("afgekapt op max_tokens", "", 0) from None
@@ -188,7 +192,8 @@ async def llm_call(llm, models: list[str], system: str, user: str, *,
                                     {"role": "user", "content": "Je antwoord werd afgekapt. Ga exact "
                                      "verder waar je stopte, zonder herhaling of inleiding."}],
                                 as_json=False, max_tokens=max_tokens, timeout=timeout,
-                                temperature=temperature, usage=usage)
+                                temperature=temperature, usage=usage,
+                                reasoning_effort=reasoning_effort)
                             raw += more
                             break
                         except Truncated as t2:
@@ -752,9 +757,11 @@ async def screen_items(ctx: Ctx, run: dict, plan: dict, pool: list[dict], stage:
                          f"{m.get('date') or '?'} ({m.get('format', '?')})\n   {m.get('teaser', '')}")
         user = f"{head}\n\nBronnen:\n" + "\n".join(lines)
         try:
+            # Zonder nadenken: alleen cijfers 0-3, en denktokens tellen mee in max_tokens.
             obj, _ = await llm_call(ctx.llm, SCREEN_MODELS, SCREEN_SYSTEM, user,
                                     as_json=True, max_tokens=2500, timeout=120,
-                                    usage=ctx.usage, temperature=0.0)
+                                    usage=ctx.usage, temperature=0.0,
+                                    reasoning_effort="none")
             scores = parse_screen(obj, len(batch))
         except RuntimeError as e:
             print(f"[research] screening-batch faalde: {e}", flush=True)

@@ -2008,9 +2008,11 @@ _ARTICLE_SUMMARY_SYSTEM = (
 # Minimaal aantal chars in de geëxtraheerde body voordat lesson-distill draait.
 # Beschermt tegen oppervlakkige/verzonnen lessen op een RSS-teaser i.p.v. full-text.
 ARTICLE_MIN_BODY_FOR_LESSONS = int(os.environ.get('ARTICLE_MIN_BODY_FOR_LESSONS', 800))
-# De host-Qwen (stroom-bulk) wordt gedeeld met andere huurders; direct na de
-# :01-cron zijn de slots vol en wachtte distill >180s (de call_llm-default) —
-# ~7% van de artikelen kreeg zo nooit lessen. Los duurt de call ~20-25s.
+# Van de lokale Qwen (stroom-bulk) krijgen Stroom, okavango en samenvat-agent
+# samen 2 verzoeken tegelijk; een derde wacht. Direct na de :01-cron wachtte
+# distill zo >180s (de call_llm-default) en kreeg ~7% van de artikelen nooit
+# lessen. Los duurde de call ~20-25s op Qwen3.8; op Qwen4, dat standaard langer
+# nadenkt, is dat nog niet gemeten.
 DISTILL_TIMEOUT_SEC = float(os.environ.get('DISTILL_TIMEOUT_SEC', 420))
 
 
@@ -2064,6 +2066,9 @@ async def _summarize_with_retry(llm_service, model: str, messages: list, *,
     Transient = HTTP 429 / 5xx (incl. de 502 die `call_llm` gooit bij lege
     content) en netwerk-/timeout-fouten. Niet-transiente 4xx (bv. 400 bad
     request) bubbelen direct, want die lossen niet op met opnieuw proberen.
+
+    Stuurt geen denkstand mee: samenvattingen zijn Nederlands proza, dus die
+    draaien op de standaard van de host.
     """
     last_exc: Exception | None = None
     for attempt in range(1, attempts + 1):
@@ -2236,6 +2241,7 @@ async def _distill_lessons_for_item(item_id: str, summary: str, article_body: st
         "- body: 1-3 zinnen, concreet en bruikbaar\n"
         "Maximaal 5 lessen. Liever 0 dan oppervlakkig."
     )
+    # Geen denkstand: JSON, maar de lessen zelf zijn Nederlands proza.
     raw = await llm_service.call_llm(
         "stroom-bulk",
         [{"role": "system", "content": system},

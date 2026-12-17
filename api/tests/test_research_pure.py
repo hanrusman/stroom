@@ -179,9 +179,10 @@ class FakeLLM:
         self.critique_json = critique_json
         self.deepen_queries = list(deepen_queries)
         self.calls: list[tuple[str, str]] = []
+        self.efforts: set[tuple[str, str | None]] = set()
 
     async def call_llm(self, model, messages, temperature=0.7, response_format="text",
-                       timeout=180.0, max_tokens=None, meta=None):
+                       timeout=180.0, max_tokens=None, meta=None, reasoning_effort=None):
         system, user = messages[0]["content"], messages[1]["content"]
         role = {PLAN_SYSTEM: "plan", SCREEN_SYSTEM: "screen", EXTRACT_SYSTEM: "extract",
                 SYNTH_SYSTEM: "write", CRITIQUE_SYSTEM: "critique", REVISE_SYSTEM: "revise",
@@ -190,6 +191,7 @@ class FakeLLM:
         if len(messages) > 2:
             role = "continue"
         self.calls.append((role, model))
+        self.efforts.add((role, reasoning_effort))
         if meta is not None:
             meta["finish_reason"] = "stop"
         if model in self.fail_models:
@@ -270,6 +272,13 @@ async def test_full_pipeline_happy_path():
     assert run["models"] == {"plan": "p1", "deepen": "p1", "write": "w1", "critique": "c1",
                             "revise": "w1"}
     assert run["progress"]["stage"] == "done" and run["stats"]["llm_calls"] == ctx.usage.calls
+
+
+async def test_only_screening_runs_without_reasoning():
+    llm = FakeLLM()
+    await _run(rs.MemoryStore(), llm)
+    assert ("screen", "none") in llm.efforts
+    assert {effort for role, effort in llm.efforts if role != "screen"} == {None}
 
 
 async def test_falls_back_to_next_model_on_4xx():
