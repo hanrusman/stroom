@@ -17,6 +17,7 @@ from services.quality_service import QualityService  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
+LOKAAL = ["stroom-bulk", "lokaal-klein", "lokaal-midden", "lokaal-groot"]
 MESSAGES = [{"role": "user", "content": "hoi"}]
 
 
@@ -35,9 +36,10 @@ class _Proxy:
         return LLMService(httpx.AsyncClient(transport=httpx.MockTransport(self._handle)))
 
 
-async def test_denkstand_gaat_mee_bij_het_lokale_model():
+@pytest.mark.parametrize("model", LOKAAL)
+async def test_denkstand_gaat_mee_bij_een_lokaal_model(model):
     proxy = _Proxy()
-    await proxy.service().call_llm("stroom-bulk", MESSAGES, reasoning_effort="none")
+    await proxy.service().call_llm(model, MESSAGES, reasoning_effort="none")
     assert proxy.payloads[0]["reasoning_effort"] == "none"
 
 
@@ -65,6 +67,6 @@ async def test_kwaliteitsscore_denkt_lokaal_niet_na():
 
 
 def test_wat_lokaal_is_komt_uit_de_catalogus():
-    assert is_local_alias("stroom-bulk")
+    assert all(is_local_alias(m) for m in LOKAAL)
     assert not is_local_alias("stroom-embed")
     assert not is_local_alias("cloud-kimi")
