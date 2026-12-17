@@ -6,6 +6,7 @@ import {
   refreshAdminSource, refreshAllAdminSources, fetchAdminQueue, QueueItem,
   fetchTopics, Topic, ApiError,
   AdminTopic, fetchAdminTopics, updateTopicOrder, deleteTopic,
+  createTopic, updateTopic, refreshTopicLens, previewLens, LensPreview,
   CronResult, cronTranscribePodcasts, cronTranscribeVideos, cronSummarizeArticles, cronDigestTopics,
   removeFromQueue, restartQueue, fetchDigestStatus, DigestStatus,
   bulkArchive, BulkArchiveResponse, AdminStats, fetchAdminStats,
@@ -626,15 +627,135 @@ const CronPanel = () => {
   );
 };
 
-const TopicsPanel = () => {
+const MATCH_LABEL: Record<LensPreview['hits'][number]['match'], string> = {
+  keyword: 'woord', semantic: 'betekenis', both: 'woord + betekenis',
+};
+
+// Naam + lens bewerken, met een voorbeeld van wat de lens zou vinden
+// voordat je opslaat. Gebruikt voor nieuw én bestaand topic.
+const TopicEditor = ({ initialName, initialLens, saveLabel, onSave, onCancel }: {
+  initialName: string; initialLens: string; saveLabel: string;
+  onSave: (name: string, lens: string) => Promise<void>; onCancel: () => void;
+}) => {
+  const [name, setName] = useState(initialName);
+  const [lens, setLens] = useState(initialLens);
+  const [preview, setPreview] = useState<LensPreview | null>(null);
+  const [busy, setBusy] = useState<'preview' | 'save' | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const runPreview = async () => {
+    if (lens.trim().length < 2 || busy) return;
+    setBusy('preview'); setErr(null);
+    try { setPreview(await previewLens(lens.trim())); }
+    catch (e) { setErr(e instanceof ApiError ? e.detail : String(e)); }
+    finally { setBusy(null); }
+  };
+  const save = async () => {
+    if (!name.trim() || busy) return;
+    setBusy('save'); setErr(null);
+    try { await onSave(name.trim(), lens.trim()); }
+    catch (e) { setErr(e instanceof ApiError ? e.detail : String(e)); setBusy(null); }
+  };
+
+  return (
+    <div className="mt-3 p-4 rounded-xl bg-brand-surface/60 border border-brand-ink/10 space-y-3">
+      <label className="block">
+        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-brand-ink/50">Naam</span>
+        <input value={name} onChange={e => setName(e.target.value)} maxLength={80}
+          className="mt-1 w-full px-3 py-2 rounded-lg bg-white border border-brand-ink/10 text-sm" />
+      </label>
+      <label className="block">
+        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-brand-ink/50">Lens (optioneel)</span>
+        <input value={lens} onChange={e => { setLens(e.target.value); setPreview(null); }} maxLength={500}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void runPreview(); } }}
+          placeholder='bijv. agents OR agentic -crypto'
+          className="mt-1 w-full px-3 py-2 rounded-lg bg-white border border-brand-ink/10 text-sm font-mono" />
+        <span className="block mt-1 text-[12px] text-brand-ink/50">
+          Zoekt zoals Zoeken: woorden, "exacte frase", OR, -uitsluiten, en ook op betekenis.
+          De beste treffers van de laatste 90 dagen komen in dit topic, naast wat de bronnen leveren.
+          Leeg = geen lens.
+        </span>
+      </label>
+      {preview && (
+        <div className="rounded-lg bg-white border border-brand-ink/10 p-3">
+          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-brand-ink/50 mb-2">
+            {preview.count >= preview.limit
+              ? `${preview.limit} treffers: het maximum, er vallen er af · maak de lens strenger`
+              : `${preview.count} treffers`}
+            {preview.count > preview.hits.length ? ` · top ${preview.hits.length}` : ''}
+          </div>
+          {preview.hits.length === 0 ? (
+            <div className="text-sm text-brand-ink/50 italic">Niets gevonden.</div>
+          ) : (
+            <ul className="space-y-1.5">
+              {preview.hits.map(h => (
+                <li key={h.id} className="text-[13px] leading-snug">
+                  <span className="text-brand-ink">{h.title}</span>
+                  <span className="text-brand-ink/40"> · {h.source_name} · {MATCH_LABEL[h.match]}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="flex items-center gap-2 flex-wrap">
+        <button onClick={runPreview} disabled={!!busy || lens.trim().length < 2}
+          className="px-3 py-2 rounded-lg bg-white border border-brand-ink/10 text-sm flex items-center gap-1.5 disabled:opacity-50 hover:bg-brand-surface">
+          {busy === 'preview' ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+          Voorbeeld
+        </button>
+        <button onClick={save} disabled={!!busy || !name.trim()}
+          className="px-3 py-2 rounded-lg bg-brand-accent text-brand-cream text-sm flex items-center gap-1.5 disabled:opacity-50">
+          {busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+          {saveLabel}
+        </button>
+        <button onClick={onCancel} disabled={busy === 'save'}
+          className="px-3 py-2 rounded-lg text-brand-ink/60 hover:bg-brand-surface text-sm">
+          Annuleer
+        </button>
+      </div>
+      {err && <div className="text-rose-600 text-sm">{err}</div>}
+    </div>
+  );
+};
+
+const TopicsPanel = ({ onChanged }: { onChanged?: () => void }) => {
   const [topics, setTopics] = useState<AdminTopic[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [reassignTo, setReassignTo] = useState<string>('');
+  const [editing, setEditing] = useState<string | null>(null);  // slug, of 'new'
+  const [refreshing, setRefreshing] = useState<string | null>(null);
 
   const load = () => fetchAdminTopics().then(setTopics).catch(e => setErr(String(e)));
   useEffect(() => { load(); }, []);
+
+  const replace = (t: AdminTopic) => setTopics(prev => prev?.map(o => o.slug === t.slug ? t : o) ?? prev);
+
+  const saveNew = async (name: string, lens: string) => {
+    await createTopic(name, lens);
+    setEditing(null);
+    await load();
+    onChanged?.();
+  };
+  const saveExisting = (t: AdminTopic) => async (name: string, lens: string) => {
+    const patch: { name?: string; lens_query?: string } = {};
+    if (name !== t.name) patch.name = name;
+    if (lens !== (t.lens_query ?? '')) patch.lens_query = lens;
+    if (Object.keys(patch).length) {
+      replace(await updateTopic(t.slug, patch));
+      onChanged?.();
+    }
+    setEditing(null);
+  };
+  const refreshLens = async (slug: string) => {
+    if (refreshing) return;
+    setRefreshing(slug); setErr(null);
+    try { replace(await refreshTopicLens(slug)); }
+    catch (e) { setErr(e instanceof ApiError ? e.detail : String(e)); }
+    finally { setRefreshing(null); }
+  };
 
   const move = async (slug: string, dir: -1 | 1) => {
     if (!topics || busy) return;
@@ -669,6 +790,7 @@ const TopicsPanel = () => {
       await deleteTopic(pendingDelete, reassignTo);
       setPendingDelete(null);
       await load();
+      onChanged?.();
     } catch (e) {
       setErr(e instanceof ApiError ? e.detail : String(e));
     } finally {
@@ -678,8 +800,25 @@ const TopicsPanel = () => {
 
   return (
     <section className="mb-10 bg-brand-cream rounded-2xl border border-brand-ink/10 p-6 shadow-sm">
-      <h2 className="font-display text-2xl text-brand-ink tracking-[-0.01em] mb-1">Topics</h2>
-      <p className="text-[13px] text-brand-ink/60 mb-5">Volgorde aanpassen met de pijlen, of een topic verwijderen — alle gekoppelde sources en items verhuizen dan naar het topic dat je kiest.</p>
+      <div className="flex items-start justify-between gap-4 mb-1">
+        <h2 className="font-display text-2xl text-brand-ink tracking-[-0.01em]">Topics</h2>
+        {editing !== 'new' && (
+          <button onClick={() => setEditing('new')}
+            className="px-3 py-1.5 rounded-lg bg-brand-surface hover:bg-brand-surface-low text-brand-ink text-sm flex items-center gap-1.5">
+            <Plus size={14} /> Nieuw topic
+          </button>
+        )}
+      </div>
+      <p className="text-[13px] text-brand-ink/60 mb-5">
+        Een topic krijgt items van zijn bronnen en, met een lens, op inhoud: de lens zoekt elk uur in de items van de laatste 90 dagen.
+        Volgorde aanpassen met de pijlen; bij verwijderen verhuizen de gekoppelde sources en items (niet de lens-treffers) naar het topic dat je kiest.
+      </p>
+      {editing === 'new' && (
+        <div className="mb-4">
+          <TopicEditor initialName="" initialLens="" saveLabel="Aanmaken"
+            onSave={saveNew} onCancel={() => setEditing(null)} />
+        </div>
+      )}
 
       {topics === null ? (
         <div className="text-brand-ink/40 italic text-sm py-4">Laden…</div>
@@ -705,7 +844,27 @@ const TopicsPanel = () => {
                     <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-brand-ink/45 mt-0.5">
                       {t.slug} · {t.source_count} sources · {t.item_count} items
                     </div>
+                    {t.lens_query && (
+                      <div className="text-[12px] text-brand-ink/60 mt-1 flex items-center gap-2 flex-wrap">
+                        <span>Lens: <code className="font-mono text-brand-ink">{t.lens_query}</code></span>
+                        <span className="text-brand-ink/40">
+                          {t.lens_match_count ?? 0} treffers
+                          {t.lens_refreshed_at && ` · ververst ${new Date(t.lens_refreshed_at).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}
+                        </span>
+                        <button onClick={() => refreshLens(t.slug)} disabled={!!refreshing} title="Lens nu verversen"
+                          className="text-brand-ink/40 hover:text-brand-accent disabled:opacity-40">
+                          <RefreshCw size={12} className={refreshing === t.slug ? 'animate-spin' : ''} />
+                        </button>
+                      </div>
+                    )}
                   </div>
+                  {!isDeleting && editing !== t.slug && (
+                    <button onClick={() => setEditing(t.slug)} disabled={busy}
+                      title="Naam of lens wijzigen"
+                      className="px-2 py-1.5 rounded-lg text-brand-ink/40 hover:text-brand-accent hover:bg-brand-surface transition disabled:opacity-50">
+                      <Pencil size={14} />
+                    </button>
+                  )}
                   {!isDeleting && (
                     <button onClick={() => startDelete(t.slug)} disabled={busy}
                       title="Verwijder topic"
@@ -714,6 +873,12 @@ const TopicsPanel = () => {
                     </button>
                   )}
                 </div>
+                {editing === t.slug && (
+                  <div className="ml-9">
+                    <TopicEditor initialName={t.name} initialLens={t.lens_query ?? ''} saveLabel="Opslaan"
+                      onSave={saveExisting(t)} onCancel={() => setEditing(null)} />
+                  </div>
+                )}
                 {isDeleting && (
                   <div className="mt-3 ml-9 p-4 rounded-xl bg-rose-50/60 border border-rose-200/60">
                     <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-rose-700 mb-2">
@@ -1240,7 +1405,7 @@ export const AdminPage = ({ onBack }: { onBack: () => void }) => {
 
       <CronPanel />
 
-      <TopicsPanel />
+      <TopicsPanel onChanged={() => fetchTopics().then(setTopics).catch(() => {})} />
 
       <DecisionProfilePanel />
 

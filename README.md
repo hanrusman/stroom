@@ -18,7 +18,11 @@ coming in.
 - **Transcribes** audio/video items via an external WhisperX service.
 - **Summarizes** items via a configurable mix of local (Ollama) and cloud
   (Anthropic, Gemini) models, routed through a LiteLLM proxy.
-- **Classifies** items into user-configured topics (ML + keywords).
+- **Sorts** items into topics: every item inherits the topics of its source,
+  and a topic can add a *lens* — a search query that pulls in matching items
+  by content (keyword + semantic) from the last 90 days. See
+  `api/services/topic_lenses.py`.
+- **Voor jou**: a cross-topic start page with the best-scored recent items.
 - **Scores** items on quality and personal interest using local embeddings
   and an LLM judge.
 - **Digests** items per topic into a daily/weekly summary.

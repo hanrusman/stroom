@@ -43,6 +43,7 @@ from routers import tips as tips_router
 from routers import research as research_router
 from services import tips_service
 from services import podcast_converter
+from services import topic_lenses
 from routers import podcast_tests as podcast_tests_router
 from routers import reading_queue as reading_queue_router
 from routers import for_you as for_you_router
@@ -1636,9 +1637,14 @@ async def add_item_topic(item_id: str, body: AddItemTopicRequest,
         raise HTTPException(status_code=404, detail=f"Topic '{body.topic_slug}' not found")
     topic_id = topic_row[0]
 
-    # Add to topic (ignore if already exists)
+    # Met de hand = 'manual': een lens-verversing haalt hem dan niet weg.
+    # Een eerdere handmatige verwijdering geldt niet meer.
     await session.exec(sa_text(
-        "INSERT INTO item_topics (item_id, topic_id) VALUES (CAST(:iid AS uuid), :tid) ON CONFLICT DO NOTHING"
+        "INSERT INTO item_topics (item_id, topic_id, origin) VALUES (CAST(:iid AS uuid), :tid, 'manual') "
+        "ON CONFLICT (item_id, topic_id) DO UPDATE SET origin = 'manual'"
+    ).bindparams(iid=item_id, tid=topic_id))
+    await session.exec(sa_text(
+        "DELETE FROM item_topic_exclusions WHERE item_id = CAST(:iid AS uuid) AND topic_id = :tid"
     ).bindparams(iid=item_id, tid=topic_id))
     await session.commit()
 
@@ -1663,9 +1669,13 @@ async def remove_item_topic(item_id: str, topic_slug: str,
         raise HTTPException(status_code=404, detail=f"Topic '{topic_slug}' not found")
     topic_id = topic_row[0]
 
-    # Remove from topic
+    # Remove from topic, en onthoud dat: anders zet een lens hem er weer in.
     await session.exec(sa_text(
         "DELETE FROM item_topics WHERE item_id = CAST(:iid AS uuid) AND topic_id = :tid"
+    ).bindparams(iid=item_id, tid=topic_id))
+    await session.exec(sa_text(
+        "INSERT INTO item_topic_exclusions (item_id, topic_id) VALUES (CAST(:iid AS uuid), :tid) "
+        "ON CONFLICT DO NOTHING"
     ).bindparams(iid=item_id, tid=topic_id))
     await session.commit()
 
@@ -3111,6 +3121,12 @@ async def admin_cron_nightly(light: bool = Query(False),
         # light-pas. Achtergrondtaak met eigen lock; telt niet mee in de 1800s-watchdog.
         tips_started = tips_service.spawn_tips_job(async_session_maker, LLMService(app.state.llm_client))
 
+        # Lenzen ook in de light-pas: goedkoop (één query-embedding per lens) en
+        # zo staan nieuwe items binnen het uur op inhoud in hun topic. Vóór de
+        # digests, zodat die de verse lens-treffers meenemen.
+        await session.commit()  # refresh_all rolt per mislukte lens terug
+        lenses = await topic_lenses.refresh_all(session, app.state.http_client)
+
         if light:
             # Daytime-pas: GEEN transcriptie (GPU/lokaal) en GEEN digests — nachtwerk.
             podcasts_queued = videos_queued = digests_started = weekly_started = 0
@@ -3146,6 +3162,8 @@ async def admin_cron_nightly(light: bool = Query(False),
             "digests_started": digests_started,
             "weekly_started": weekly_started,
             "tips_started": tips_started,
+            "lenses_refreshed": lenses["refreshed"],
+            "lenses_failed": lenses["failed"],
         }
 
     try:
