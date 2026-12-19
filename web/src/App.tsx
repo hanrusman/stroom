@@ -13,7 +13,7 @@ import { GlobalAudioProvider, useGlobalAudio } from './GlobalAudioContext';
 import StickyPlayer from './StickyPlayer';
 import { InterestLearner } from './InterestLearner';
 import { fetchTopics, fetchHuygens, fetchItem, setItemStatus, summarizeItem, transcribeItem,
-         scheduleItem, fetchLessons, rateLesson, fetchAllLessons, fetchFilteredItems,
+         scheduleItem, fetchLessons, rateLesson, fetchAllLessons, fetchFilteredItems, fetchForYou,
          fetchTopicDigest, regenerateTopicDigest, fetchTopicDigestHistory, TopicDigestRun,
          distillMoreLessons, expandLesson, fetchLessonsDigest, regenerateLessonsDigest,
          askItem, fetchItemQuestions, deleteQuestion, AskAnswer,
@@ -2141,6 +2141,78 @@ const WINDOW_LABELS: Record<ItemWindow, string> = {
   '30d': '30 dagen',
 };
 
+// Pseudo-topic in de topicrij: géén echte topic-slug, maar de dwarsdoorsnede
+// over alle topics. Staat ook in de URL (?topic=voor-jou).
+const FOR_YOU = 'voor-jou';
+
+const FOR_YOU_WINDOWS: { days: number; label: string }[] = [
+  { days: 1, label: '24 uur' },
+  { days: 7, label: '7 dagen' },
+  { days: 30, label: '30 dagen' },
+];
+
+function ForYouView({ onOpen }: { onOpen: (id: string) => void }) {
+  const [days, setDays] = useState(7);
+  const [items, setItems] = useState<HuygensItem[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const openSource = useOpenSource();
+  useEffect(() => {
+    setItems(null); setErr(null);
+    fetchForYou(days).then(setItems).catch(e => setErr(e instanceof ApiError ? e.detail : String(e)));
+  }, [days]);
+  return (
+    <>
+      <h1 className="font-display text-6xl md:text-8xl text-brand-ink font-medium tracking-[-0.04em] leading-[0.95] mb-4">Voor jou</h1>
+      <p className="text-[14px] text-brand-ink/60 mb-6 max-w-2xl">
+        Het best beoordeelde uit alle topics, hoogste kwaliteitsscore eerst en hooguit drie per bron.
+        Items zonder score staan hier niet tussen.
+      </p>
+      <div className="flex items-center gap-3 mb-10">
+        {FOR_YOU_WINDOWS.map(w => (
+          <button key={w.days} onClick={() => setDays(w.days)}
+            className={`px-4 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-all ${
+              days === w.days ? 'bg-brand-accent text-brand-cream shadow-sm'
+              : 'bg-brand-surface hover:bg-brand-surface-low text-brand-ink/70'
+            }`}
+          >{w.label}</button>
+        ))}
+      </div>
+      {err ? (
+        <div className="text-red-600 text-sm py-12">Fout: {err}</div>
+      ) : !items ? (
+        <div className="text-brand-ink/40 italic py-12">Loading…</div>
+      ) : items.length === 0 ? (
+        <div className="text-brand-ink/40 italic py-12">Nog geen beoordeelde items in deze periode.</div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {items.map(it => (
+            <div key={it.id} onClick={() => onOpen(it.id)}
+              className="text-left p-6 rounded-2xl bg-brand-surface hover:shadow-md transition-all border border-brand-ink/5 cursor-pointer flex flex-col">
+              <div className="flex items-baseline justify-between gap-3 mb-3">
+                <button type="button"
+                  onClick={(e) => { e.stopPropagation(); openSource?.(it.source_id); }}
+                  className="font-mono text-[10px] uppercase tracking-[0.18em] text-brand-ink/50 text-left hover:text-brand-accent transition-colors">{it.source_name}</button>
+                {it.quality_score ? (
+                  <span className={`font-mono text-[11px] font-bold shrink-0 ${scoreColorClass(it.quality_score)}`}
+                    title="Kwaliteitsscore (1-10)">{it.quality_score}/10</span>
+                ) : null}
+              </div>
+              <h3 className="font-serif font-semibold text-[18px] text-brand-ink leading-[1.25] line-clamp-3">{it.title}</h3>
+              <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-brand-ink/40 mt-3">
+                {FORMAT_BADGE[it.format]?.label ?? it.format}
+                {it.published_at && <> · {new Date(it.published_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</>}
+              </div>
+              <CardActions item={it}
+                onUpdate={u => setItems(prev => prev?.map(x => x.id === it.id ? { ...x, ...u } : x) ?? prev)}
+                onArchive={() => setItems(prev => prev?.filter(x => x.id !== it.id) ?? prev)} />
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 function FilterView({ filter, window, topicSlug, topicName, onOpen }: {
   filter: ItemFilter; window: ItemWindow; topicSlug: string; topicName: string;
   onOpen: (id: string) => void;
@@ -3181,14 +3253,14 @@ function AuthedApp({ user, onLogout, onReaderModeChange }: { user: User; onLogou
   useEffect(() => {
     fetchTopics().then(ts => {
       setTopics(ts);
+      // Zonder (geldig) topic in de URL begin je op Voor jou.
       const fromUrl = readUrl().topic;
-      const first = (fromUrl && ts.find(t => t.slug === fromUrl)) || ts.find(t => t.item_count > 0);
-      if (first) setActiveSlug(first.slug);
+      setActiveSlug(fromUrl && ts.some(t => t.slug === fromUrl) ? fromUrl : FOR_YOU);
     }).catch(e => setError(String(e)));
   }, []);
 
   useEffect(() => {
-    if (!activeSlug) return;
+    if (!activeSlug || activeSlug === FOR_YOU) return;
     setData(null);
     fetchHuygens(activeSlug).then(setData).catch(e => setError(String(e)));
   }, [activeSlug]);
@@ -3290,10 +3362,17 @@ function AuthedApp({ user, onLogout, onReaderModeChange }: { user: User; onLogou
             <section className="mb-8 space-y-3">
               <div className="flex items-center gap-4 overflow-x-auto hide-scrollbar pb-1">
                 <span className="font-mono text-[11px] font-medium text-brand-ink/40 uppercase tracking-[0.22em] mr-6 shrink-0">Topics</span>
+                <button onClick={() => selectTopic(FOR_YOU)}
+                  className={`px-6 py-2.5 rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 transition-all inline-flex items-center gap-2 ${
+                    activeSlug === FOR_YOU ? 'bg-brand-accent text-brand-cream shadow-sm'
+                    : 'bg-brand-surface hover:bg-brand-surface-low text-brand-ink/70'
+                  }`}
+                ><Sparkles size={13} />Voor jou</button>
                 {topics.map(t => (
                   <TopicChip key={t.slug} topic={t} active={t.slug === activeSlug} onClick={() => selectTopic(t.slug)} />
                 ))}
               </div>
+              {activeSlug !== FOR_YOU && (
               <div className="flex items-center gap-3 overflow-x-auto hide-scrollbar pb-1">
                 <span className="font-mono text-[11px] font-medium text-brand-ink/40 uppercase tracking-[0.22em] mr-4 shrink-0">Filter</span>
                 {(['all', 'saved', 'summarized', 'scheduled', 'archived', 'inbox'] as ItemFilter[]).map(f => (
@@ -3316,11 +3395,14 @@ function AuthedApp({ user, onLogout, onReaderModeChange }: { user: User; onLogou
                   >{WINDOW_LABELS[w]}</button>
                 ))}
               </div>
+              )}
             </section>
 
             {error && <div className="text-red-600 text-sm mb-8">Fout: {error}</div>}
 
-            {activeSlug && (activeFilter !== 'all' || activeWindow !== 'all') ? (
+            {activeSlug === FOR_YOU ? (
+              <ForYouView onOpen={openItem} />
+            ) : activeSlug && (activeFilter !== 'all' || activeWindow !== 'all') ? (
               <FilterView
                 filter={activeFilter}
                 window={activeWindow}

@@ -319,6 +319,13 @@ export async function fetchFilteredItems(opts: {
   return r.json();
 }
 
+// Voor jou: best gescoorde items van de laatste `days` dagen over alle topics,
+// met een maximum per bron (api/routers/for_you.py).
+export async function fetchForYou(days: number): Promise<HuygensItem[]> {
+  const r = await apiFetch(`/api/for-you?days=${days}`);
+  return r.json();
+}
+
 export interface SourceDetail {
   id: string;
   name: string;
@@ -651,6 +658,45 @@ export interface AdminTopic {
   sort_order: number;
   item_count: number;
   source_count: number;
+  // Lens: zoekvraag die items op inhoud aan het topic koppelt (api/services/topic_lenses.py).
+  lens_query: string | null;
+  lens_match_count: number | null;
+  lens_refreshed_at: string | null;
+}
+
+export interface LensPreview {
+  count: number;
+  limit: number;
+  hits: { id: string; title: string; source_name: string; published_at: string | null; match: 'keyword' | 'semantic' | 'both' }[];
+}
+
+export async function createTopic(name: string, lensQuery: string): Promise<AdminTopic> {
+  const r = await apiFetch('/api/admin/topics', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, lens_query: lensQuery }),
+  });
+  return r.json();
+}
+
+// lensQuery '' = lens weg; undefined = lens ongemoeid.
+export async function updateTopic(slug: string, patch: { name?: string; lens_query?: string }): Promise<AdminTopic> {
+  const r = await apiFetch(`/api/admin/topics/${encodeURIComponent(slug)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  return r.json();
+}
+
+export async function refreshTopicLens(slug: string): Promise<AdminTopic> {
+  const r = await apiFetch(`/api/admin/topics/${encodeURIComponent(slug)}/lens/refresh`, { method: 'POST' });
+  return r.json();
+}
+
+export async function previewLens(q: string): Promise<LensPreview> {
+  const r = await apiFetch(`/api/admin/topics/lens-preview?q=${encodeURIComponent(q)}`);
+  return r.json();
 }
 
 export async function fetchAdminTopics(): Promise<AdminTopic[]> {

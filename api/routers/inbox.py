@@ -205,8 +205,9 @@ async def inbox_submit(
 
     # Link to topic
     await session.exec(sa_text(
-        "INSERT INTO item_topics (item_id, topic_id) VALUES (CAST(:iid AS uuid), CAST(:tid AS uuid)) "
-        "ON CONFLICT DO NOTHING"
+        "INSERT INTO item_topics (item_id, topic_id, origin) "
+        "VALUES (CAST(:iid AS uuid), CAST(:tid AS uuid), 'manual') "
+        "ON CONFLICT (item_id, topic_id) DO UPDATE SET origin = 'manual'"
     ).bindparams(iid=item_id, tid=topic_id))
 
     await session.commit()
