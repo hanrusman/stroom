@@ -9,6 +9,11 @@ services:
       PODCAST_MEDIA_DIR: /data/podcast-tests
       # CosyVoice exceeds this guest's memory (see PODCAST.md); opt in via the root .env.
       PODCAST_ENABLED_MODELS: ${PODCAST_ENABLED_MODELS:-kittentts,omnivoice}
+      # Dagpodcast via Gemini TTS (see PODCAST.md). Off until the root .env opts in.
+      PODCAST_DAILY_ENABLED: ${PODCAST_DAILY_ENABLED:-0}
+      PODCAST_GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      PODCAST_DAILY_MAX_REQUESTS: ${PODCAST_DAILY_MAX_REQUESTS:-40}
+      PODCAST_DAILY_MEDIA_DIR: /data/podcast-daily
 
   stroom-voice:
     image: stroom-voice:0.5.6-gpu4

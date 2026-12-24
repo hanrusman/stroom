@@ -112,6 +112,72 @@ als actieve backend kiezen schakelt dit niet aantoonbaar uit. Meet herstarts opn
 nadat andere modellen zijn geïnstalleerd. De koppeling accepteert modellicenties
 niet automatisch.
 
+## Dagpodcast via Gemini TTS
+
+Los van de testpagina hierboven: `services/podcast_daily.py` neemt een script met
+een of twee sprekers op via de Gemini-API, op dezelfde manier als `render_gemini.py`
+van Uitzoeklab (Interactions API, `gemini-3.8-flash-tts`, stukken van hooguit 450
+woorden). Geen GPU, geen VoiceStudio. Dit is stap 1 van de dagpodcast: opnemen en
+inschieten. De scriptketen, de lengtekeuze per dag en de speler volgen nog.
+
+Een script is platte tekst met per regel `Naam: tekst`; lege regels en regels met
+`#` tellen niet mee. Hooguit twee sprekers, een beurt hooguit 450 woorden.
+
+| Route | Doet |
+|---|---|
+| `GET /podcast-daily` | Laatste dertig afleveringen, verbruik van vandaag en het dagmaximum |
+| `POST /podcast-daily` | Script in de rij: `{"script": "...", "day": "2026-12-24", "minutes": 30, "title": "...", "voices": {"Eva": "Leda", "Daan": "Puck"}}`; alleen `script` is verplicht |
+| `GET /podcast-daily/{id}` | Eén aflevering, met script |
+| `GET /podcast-daily/{id}/audio` | De MP3 (24 kHz mono, 64 kbit/s: een uur is ongeveer 29 MB) |
+| `POST /podcast-daily/{id}/retry` | Mislukte opname opnieuw; stukken die af waren, komen uit de cache |
+| `DELETE /podcast-daily/{id}` | Aflevering en audio weg |
+
+`GET` en `POST /podcast-daily` werken ook met `x-stroom-internal-token` (cron,
+proef); de rest vraagt een login. Met `day` is er één aflevering per dag: opnieuw
+insturen vervangt het script en de audio. Zonder `day` is het een losse proef.
+
+Kosten en grenzen:
+
+- Audio kost 9 dollar per miljoen audiotokens, 25 tokens per seconde: ongeveer
+  1,4 cent per minuut. Proef van 23 december 2026: 299 woorden, 1:28 audio, 28 s
+  rekentijd, 2 cent.
+- Google telt TTS-verzoeken per dag (Tier 1: 100, nieuwe dag rond 09:00 Nederlandse
+  tijd) en Uitzoeklab gebruikt dezelfde sleutel. Stroom stopt daarom zelf bij
+  `PODCAST_DAILY_MAX_REQUESTS` (standaard 40) per quotumdag; elke poging telt mee.
+- Bij het eigen maximum of Googles daglimiet blijft de aflevering in de rij staan,
+  met een melding, en probeert de worker het elk half uur opnieuw. Stukken die al
+  zijn opgenomen staan in `/data/podcast-daily/cache/<id>/` en worden niet opnieuw
+  betaald; dat geldt ook na een herstart.
+- Per stuk wordt het tempo gecontroleerd (120 tot 235 woorden per minuut). Ligt het
+  daarbuiten, dan volgt één herkansing en blijft de beste opname; de aflevering
+  krijgt dan een melding. Er is geen controle op uitspraak of verkeerde stem.
+- Eén opname tegelijk, hooguit drie in de rij. Er is nog geen opruimregel voor
+  oude afleveringen.
+
+Instellingen (root-`.env`; de overlay geeft ze door aan `stroom-api`):
+
+| Variabele | Standaard | Betekenis |
+|---|---|---|
+| `PODCAST_DAILY_ENABLED` | `0` | `1` start de worker en opent `POST` |
+| `GEMINI_API_KEY` | | Komt in de container als `PODCAST_GEMINI_API_KEY`; moet op een betaald project zitten |
+| `PODCAST_DAILY_MAX_REQUESTS` | `40` | Eigen dagmaximum aan TTS-verzoeken |
+| `PODCAST_DAILY_VOICES` | `Leda,Puck` | Stemmen voor de eerste en tweede spreker als het verzoek er geen noemt |
+| `PODCAST_DAILY_MODEL` | `gemini-3.8-flash-tts` | TTS-model |
+| `PODCAST_DAILY_MP3_LEVEL` | `0.6` | 0.4 = 96, 0.6 = 64, 0.8 = 40 kbit/s |
+
+Uitrollen:
+
+1. Migratie 032 vanuit `stroom-src`:
+   `docker exec -i stroom-db psql -U stroom -d stroom -v ON_ERROR_STOP=1 < schema/migrations/032-podcast-episodes.sql`.
+2. Audiomap, net als bij de testpagina: `docker exec --user 0 stroom-api sh -c 'mkdir -p /data/podcast-daily && chown 1000:1000 /data/podcast-daily && chmod 750 /data/podcast-daily'`.
+3. `PODCAST_DAILY_ENABLED=1` in de root-`.env`, daarna vanuit `/opt/stacks/vps-stacks`:
+   `docker compose up -d --no-deps stroom-api`.
+4. Controleer `GET /podcast-daily`: `configured` moet `true` zijn. Schiet daarna een
+   kort script in en luister het resultaat na.
+
+Terugdraaien: `PODCAST_DAILY_ENABLED=0` en `stroom-api` opnieuw aanmaken. Tabellen
+en audio kunnen blijven staan.
+
 ## Terugdraaien
 
 Verwijder de podcast-overlay uit de root-include en hermaak alleen stroom-api.

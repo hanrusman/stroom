@@ -43,7 +43,9 @@ from routers import tips as tips_router
 from routers import research as research_router
 from services import tips_service
 from services import podcast_converter
+from services import podcast_daily
 from routers import podcast_tests as podcast_tests_router
+from routers import podcast_daily as podcast_daily_router
 from routers import reading_queue as reading_queue_router
 
 
@@ -417,6 +419,8 @@ async def lifespan(app: FastAPI):
 
     if podcast_converter.enabled():
         worker_tasks.append(asyncio.create_task(podcast_converter.worker(async_session_maker)))
+    if podcast_daily.enabled():
+        worker_tasks.append(asyncio.create_task(podcast_daily.worker(async_session_maker)))
 
     # Dossiers die midden in een stap zaten (herstart) verder laten lopen.
     try:
@@ -503,6 +507,8 @@ _INTERNAL_TOKEN_PATH_SUFFIXES = (
     "/admin/decision-score/status",
     "/admin/decision-profile",
     "/admin/decision-profile/rebuild",
+    # Dagpodcast: overzicht en inschieten (cron, proef) zonder login.
+    "/podcast-daily",
 )
 # Paths that ALWAYS go through internal-token auth (no session-fallback).
 # Used by sibling services that read transcripts / lessons machine-to-machine.
@@ -590,6 +596,7 @@ app.include_router(decision_router.router)
 app.include_router(tips_router.router)
 app.include_router(research_router.router)
 app.include_router(podcast_tests_router.router)
+app.include_router(podcast_daily_router.router)
 app.include_router(reading_queue_router.router)
 
 
