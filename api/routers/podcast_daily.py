@@ -158,6 +158,9 @@ async def listen_link(day: date, sig: str = "", session=Depends(get_async_sessio
     """De link uit de melding 'staat klaar': de audio van die dag, zonder login."""
     if not planner.valid(day, "audio", sig):
         raise HTTPException(403, "Deze link klopt niet.")
+    today = planner.now().date()
+    if not today - timedelta(days=planner.LISTEN_DAYS) <= day <= today:
+        raise HTTPException(410, "Deze link is verlopen.")
     job_id = (await session.execute(sql("SELECT id FROM podcast_episodes WHERE day=:day AND status='ready'"),
                                     {"day": day})).scalar()
     path = pd.audio_path(job_id) if job_id else None

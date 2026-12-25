@@ -51,7 +51,7 @@ async def db(monkeypatch, tmp_path):
     monkeypatch.setenv("PODCAST_DAILY_PUBLIC_URL", "https://stroom.test/api")
     monkeypatch.setenv("NTFY_TOPIC", "onderwerp")
     monkeypatch.setenv("PODCAST_DAILY_MEDIA_DIR", str(tmp_path))
-    for name in ("PODCAST_DAILY_ASK_AT", "PODCAST_DAILY_MAKE_AT", "PODCAST_DAILY_DEFAULT_MINUTES"):
+    for name in ("PODCAST_DAILY_ASK_AT", "PODCAST_DAILY_MAKE_AT", "PODCAST_DAILY_DEFAULT_MINUTES", "PODCAST_DAILY_LINK_SECRET"):
         monkeypatch.delenv(name, raising=False)
     ntfy = Ntfy()
     monkeypatch.setattr(plan, "notify", ntfy)
@@ -219,7 +219,8 @@ async def test_button_link_refuses_wrong_signature_old_day_and_late_choice(db, m
     assert error.value.status_code == 409
 
 
-async def test_listen_link_serves_the_audio_of_that_day(db):
+async def test_listen_link_serves_the_audio_of_that_day(db, monkeypatch):
+    monkeypatch.setattr(plan, "now", lambda: datetime(2026, 12, 25, 7, 0))
     await put(db, TODAY, status="ready", script="A: hallo")
     job_id = (await episode(db, TODAY))["id"]
     pd.audio_path(job_id).write_bytes(b"mp3")
@@ -230,5 +231,10 @@ async def test_listen_link_serves_the_audio_of_that_day(db):
             await routes.listen_link(TODAY, sig=plan.sign(TODAY, 30), session=session)
         assert error.value.status_code == 403
         with pytest.raises(HTTPException) as error:
-            await routes.listen_link(TOMORROW, sig=plan.sign(TOMORROW, "audio"), session=session)
-        assert error.value.status_code == 404
+            await routes.listen_link(TODAY - timedelta(days=3), sig=plan.sign(TODAY - timedelta(days=3), "audio"), session=session)
+        assert error.value.status_code == 404                  # geldige link, geen aflevering
+        # Na twee weken werkt dezelfde link niet meer.
+        monkeypatch.setattr(plan, "now", lambda: datetime(2027, 1, 9, 7, 0))
+        with pytest.raises(HTTPException) as error:
+            await routes.listen_link(TODAY, sig=plan.sign(TODAY, "audio"), session=session)
+        assert error.value.status_code == 410

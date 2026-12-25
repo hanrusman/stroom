@@ -240,7 +240,7 @@ De dagplanner (`services/podcast_plan.py`) maakt elke dag een aflevering zonder 
 - **05:30**: de dag gaat naar de scriptworker en daarna naar de opname. Kiezen kan tot dat moment.
 - **Klaar**: een melding met een link naar de audio. Mislukt het, dan staat de fout in de melding.
 
-De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roept ze aan zonder in te loggen; de handtekening is een HMAC over de dag en de keuze, met `STROOM_INTERNAL_TOKEN` als sleutel. Een link werkt alleen voor die ene dag en die ene keuze.
+De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roept ze aan zonder in te loggen; de handtekening is een HMAC over de dag en de keuze, met `STROOM_INTERNAL_TOKEN` als sleutel. Een link werkt alleen voor die ene dag en die ene keuze: kiezen kan tot de dag zelf, luisteren tot twee weken erna. Met `PODCAST_DAILY_LINK_SECRET` krijgen de links een eigen sleutel; die vervangen trekt alle oude links in.
 
 | Variabele | Standaard | |
 |---|---|---|

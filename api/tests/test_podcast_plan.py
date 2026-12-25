@@ -17,7 +17,8 @@ def env(monkeypatch):
     monkeypatch.setenv("PODCAST_DAILY_PUBLIC_URL", "https://stroom.test/api/")
     monkeypatch.setenv("NTFY_TOPIC", "onderwerp")
     monkeypatch.setenv("NTFY_ENDPOINT", "https://ntfy.test")
-    for name in ("NTFY_TOKEN", "PODCAST_DAILY_ASK_AT", "PODCAST_DAILY_MAKE_AT", "PODCAST_DAILY_DEFAULT_MINUTES"):
+    for name in ("NTFY_TOKEN", "PODCAST_DAILY_ASK_AT", "PODCAST_DAILY_MAKE_AT", "PODCAST_DAILY_DEFAULT_MINUTES",
+                 "PODCAST_DAILY_LINK_SECRET"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -34,6 +35,14 @@ def test_without_a_secret_nothing_is_valid(monkeypatch):
     monkeypatch.delenv("STROOM_INTERNAL_TOKEN")
     assert plan.sign(DAY, 30) == "" and not plan.valid(DAY, 30, "")
     assert not plan.can_ask()
+
+
+def test_own_link_secret_replaces_the_internal_token(monkeypatch):
+    with_token = plan.sign(DAY, 30)
+    monkeypatch.setenv("PODCAST_DAILY_LINK_SECRET", "eigen-sleutel")
+    assert plan.sign(DAY, 30) != with_token and not plan.valid(DAY, 30, with_token)
+    monkeypatch.delenv("STROOM_INTERNAL_TOKEN")
+    assert plan.valid(DAY, 30, plan.sign(DAY, 30)) and plan.can_ask()
 
 
 def test_links_point_at_the_public_url():
