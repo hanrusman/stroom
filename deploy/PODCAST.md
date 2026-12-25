@@ -129,6 +129,8 @@ Een script is platte tekst met per regel `Naam: tekst`; lege regels en regels me
 | `GET /podcast-daily` | Laatste dertig afleveringen, verbruik van vandaag en het dagmaximum |
 | `POST /podcast-daily` | Script in de rij: `{"script": "...", "day": "2026-12-24", "minutes": 30, "title": "...", "voices": {"Mirjam": "nl-nl-techagent-5", "Ruben": "nl-nl-storyteller-2"}}`; alleen `script` is verplicht |
 | `GET /podcast-daily/material` | Wat er nu ligt voor een script, en welke lengte dat draagt |
+| `GET /podcast-daily/feed` | Het adres van de podcastfeed, om in een podcastapp te plakken |
+| `GET`, `PUT /podcast-daily/listener` | Bronnen die nooit naverteld worden: `{"always": ["Naam\|podcast"], "often": ["Naam"]}`; het antwoord noemt onder `unmatched` regels zonder actieve bron |
 | `PUT /podcast-daily/days/{dag}` | Lengtekeuze voor een dag: `{"minutes": 30, "auto_record": true}`; `"minutes": null` haalt de keuze weg |
 | `POST /podcast-daily/days/{dag}/script` | Script laten schrijven; optioneel `{"minutes": 15, "model": "cloud-kimi", "auto_record": false}` |
 | `POST /podcast-daily/{id}/record` | Een script dat op akkoord wachtte, naar de opname |
@@ -180,14 +182,20 @@ De keten, per aangevraagde dag:
 
 1. **Materiaal.** Alle stukken van de laatste 24 uur met een samenvatting of
    beschrijving (actieve bron, niet gearchiveerd), plus de stukken van de twee dagen
-   ervoor als achtergrond voor de verdieping, plus de dagdigests. Herhalingen ("Best
-   of", "From the Vault") vallen af. Er wordt niet op `quality_score` gesorteerd: de
+   ervoor als achtergrond voor de verdieping, plus de dagdigests. Vooraf vallen af:
+   herhalingen ("Best of", "From the Vault"), trailers en aankondigingen van een reeks,
+   samenvattingen die alleen een cookiemelding beschrijven, en bronnen uit de
+   luisterlijst (`/podcast-daily/listener`, opgeslagen in `app_settings`). De kop van
+   een samenvatting (titelregel en Metadata) gaat eraf, want gast en datum kloppen daar
+   vaak niet. Er wordt niet op `quality_score` gesorteerd: de
    redacteursstap ziet alles.
 2. **Budget.** Doel in woorden = minuten maal het tempo. Dat tempo is de mediaan van
    de laatste vijf opnames, en 170 woorden per minuut zolang die er niet zijn. Draagt
    het materiaal de gekozen lengte niet, dan wordt de aflevering korter en vervalt zo
-   nodig de verdieping; dat staat in de melding.
-3. **Redacteur.** Eén modelaanroep met alle titels, de kern van elk stuk en de digests
+   nodig de verdieping; dat staat in de melding. Een artikel met volledige tekst draagt
+   900 woorden, een lang gesprek tot 2.000. Woorden die een blok niet kan dragen, gaan
+   naar de verhalen die nog ruimte hebben, en daarna naar de verdieping.
+3. **Redacteur.** Eén modelaanroep met alle titels, 400 tekens van elk stuk en de digests
    kiest de drie verhalen met hun belang, de vraag voor de verdieping, het
    slotonderwerp en de luistertip. De code controleert de keuze: een verhaal bestaat
    uit stukken van vandaag, de verdieping uit minstens drie stukken van minstens twee
@@ -197,7 +205,7 @@ De keten, per aangevraagde dag:
    komt er een kort blok "nieuw bij een eerder onderwerp".
 5. **Uitschrijven.** Per blok één aanroep, twee tegelijk. Het model krijgt van elk stuk
    de samenvatting en uit het transcript het begin plus de zinnen waar getallen in
-   staan. Wijkt de lengte meer dan 20 procent naar beneden of 40 naar boven af, dan
+   staan; een langer blok krijgt meer transcript. Wijkt de lengte meer dan 20 procent naar beneden of 40 naar boven af, dan
    volgt één herkansing.
 6. **Getallen.** Het model schrijft getallen in cijfers. Elk getal vanaf 13 wordt
    teruggezocht in het transcript of de oorspronkelijke tekst; de samenvatting telt
@@ -250,6 +258,8 @@ De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roep
 | `PODCAST_DAILY_MAKE_AT` | `05:30` | Start van het script; tot zes uur daarna begint de planner nog |
 | `PODCAST_DAILY_DEFAULT_MINUTES` | `15` | Lengte zonder antwoord |
 | `NTFY_ENDPOINT`, `NTFY_TOPIC`, `NTFY_TOKEN` | | Dezelfde als voor de melding van de scorer |
+
+**Podcastfeed.** `GET /podcast-daily/feed` geeft na inloggen één vast, ondertekend adres. Een podcastapp haalt daar de afleveringen van de laatste twee weken op, zonder login. Wie het adres heeft, kan meeluisteren: deel het niet, en kies bij het toevoegen in Pocket Casts voor een privéfeed. De feed staat op `itunes:block`. `PODCAST_DAILY_LINK_SECRET` vervangen trekt het adres in; daarna moet de app het nieuwe krijgen. Afleveringen die na twee weken nog in de app staan, spelen alleen als ze gedownload zijn.
 
 Een dag overslaan: `PUT /podcast-daily/days/<dag>` met `{"minutes": null}` haalt de geplande dag weg, maar de planner zet hem om 05:30 terug. Wil je een tijd geen podcast, zet dan `PODCAST_DAILY_AUTO` uit.
 

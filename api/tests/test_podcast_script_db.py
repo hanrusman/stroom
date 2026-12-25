@@ -24,7 +24,7 @@ pytestmark = pytest.mark.db
 SCHEMA = "podcast_script_test"
 DAY = date.today()
 TABLES = """
-CREATE TABLE sources(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, active boolean DEFAULT true, weight int DEFAULT 5);
+CREATE TABLE sources(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, kind text DEFAULT 'rss', active boolean DEFAULT true, weight int DEFAULT 5);
 CREATE TABLE topics(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text);
 CREATE TABLE items(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_id uuid, title text, format text,
     quality_score smallint, summary text, description text, transcript text, published_at timestamptz, status text DEFAULT 'new');
@@ -260,3 +260,30 @@ async def test_a_replaced_request_discards_the_older_result(db):
     assert await ps.run_next(db, Requeue(outline_json([([1, 2], 3), ([3], 3), ([4], 3)]))) is True
     async with db() as session:
         assert (await session.execute(sql("SELECT count(*) FROM podcast_episodes"))).scalar() == 0
+
+
+async def test_the_listener_list_is_stored_and_filters_the_material(db):
+    await seed(db, count=3)
+    async with db() as session:
+        assert await routes.listener(session) == {"always": [], "often": [], "unmatched": []}
+        heard = (await session.execute(sql("INSERT INTO sources(name, kind) VALUES ('Ochtendnieuws', 'podcast') RETURNING id"))).scalar()
+        await session.execute(sql("""INSERT INTO items(source_id, title, format, summary, published_at)
+            VALUES (:s, 'Van vanochtend', 'podcast', :t, now())"""), {"s": heard, "t": "woord " * 80})
+        await session.commit()
+        saved = await routes.set_listener(routes.ListenerRequest(always=[" Ochtendnieuws|podcast "], often=["Bestaat niet"]), session)
+        assert saved == {"always": ["Ochtendnieuws|podcast"], "often": ["Bestaat niet"], "unmatched": ["Bestaat niet"]}
+        assert await routes.listener(session) == saved
+        found = await ps.gather(session)
+    assert [i.title for i in found.fresh] == ["Stuk 1", "Stuk 2", "Stuk 3"] and ps.stats(found)["heard"] == 1
+    assert found.unmatched == ["Bestaat niet"]
+
+
+async def test_a_query_error_fails_the_day_instead_of_retrying_forever(db):
+    await seed(db)
+    await request(db, minutes=15)
+    async with db() as session:
+        await session.execute(sql("DROP TABLE topic_digests"))
+        await session.commit()
+    assert await ps.run_next(db, FakeLLM("{}")) is True
+    failed = await row(db)
+    assert failed["status"] == "failed" and "serverlogs" in failed["message"]

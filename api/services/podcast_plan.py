@@ -11,7 +11,8 @@ Staat de aflevering klaar, dan volgt een melding met een link naar de audio.
 De handtekening is een HMAC over de dag en de keuze, met het interne token als
 sleutel (of PODCAST_DAILY_LINK_SECRET). Wie een link onderschept kan hooguit de
 lengte van die ene dag kiezen of die ene aflevering afspelen. Kiezen kan tot de
-dag zelf, luisteren tot LISTEN_DAYS dagen erna.
+dag zelf, luisteren tot LISTEN_DAYS dagen erna. De podcastfeed heeft één vast
+adres; wie dat heeft, hoort alle afleveringen van de laatste LISTEN_DAYS dagen.
 
 Aan met PODCAST_DAILY_AUTO=1, bovenop PODCAST_DAILY_ENABLED. Zonder
 PODCAST_DAILY_PUBLIC_URL of NTFY_TOPIC komt er geen vraag en wordt elke
@@ -100,17 +101,31 @@ def secret_source() -> str:
     return "STROOM_INTERNAL_TOKEN" if _secret() else "geen sleutel"
 
 
-def sign(day: date, what) -> str:
+def _hmac(what: str) -> str:
     secret = _secret()
     if not secret:
         return ""
-    message = f"podcast-daily:{day.isoformat()}:{what}".encode()
-    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()[:32]
+    return hmac.new(secret.encode(), f"podcast-daily:{what}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _same(expected: str, signature: Optional[str]) -> bool:
+    return bool(expected) and hmac.compare_digest(expected.encode(), (signature or "").encode())
+
+
+def sign(day: date, what) -> str:
+    return _hmac(f"{day.isoformat()}:{what}")
 
 
 def valid(day: date, what, signature: Optional[str]) -> bool:
-    expected = sign(day, what)
-    return bool(expected) and hmac.compare_digest(expected, signature or "")
+    return _same(sign(day, what), signature)
+
+
+def sign_feed() -> str:
+    return _hmac("feed")
+
+
+def valid_feed(signature: Optional[str]) -> bool:
+    return _same(sign_feed(), signature)
 
 
 def choice_url(day: date, minutes: int) -> str:
@@ -119,6 +134,13 @@ def choice_url(day: date, minutes: int) -> str:
 
 def audio_url(day: date) -> str:
     return f"{public_url()}/podcast-daily/link/{day.isoformat()}/audio.mp3?sig={sign(day, 'audio')}"
+
+
+def feed_url() -> str:
+    """Het vaste adres van de podcastfeed; leeg als er geen adres of sleutel is."""
+    if not (public_url() and _secret()):
+        return ""
+    return f"{public_url()}/podcast-daily/link/feed.xml?sig={sign_feed()}"
 
 
 def can_ask() -> bool:

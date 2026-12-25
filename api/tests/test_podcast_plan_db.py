@@ -1,13 +1,15 @@
 """DB-tests voor de dagplanner (services/podcast_plan.py) en de twee
 ondertekende routes, tegen een echte Postgres. ntfy is gemockt."""
+import json
 import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
+from xml.etree import ElementTree as ET
 
 import asyncpg
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, HTTPException, Request
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import sessionmaker
@@ -58,6 +60,15 @@ async def db(monkeypatch, tmp_path):
     maker.ntfy = ntfy
     yield maker
     await engine.dispose()
+
+
+def req(range_header=None, method="GET"):
+    headers = [(b"range", range_header.encode())] if range_header else []
+    return Request({"type": "http", "method": method, "headers": headers, "path": "/", "query_string": b""})
+
+
+async def content(response):
+    return b"".join([part async for part in response.body_iterator])
 
 
 async def episode(db, day):
@@ -225,16 +236,102 @@ async def test_listen_link_serves_the_audio_of_that_day(db, monkeypatch):
     job_id = (await episode(db, TODAY))["id"]
     pd.audio_path(job_id).write_bytes(b"mp3")
     async with db() as session:
-        response = await routes.listen_link(TODAY, sig=plan.sign(TODAY, "audio"), session=session)
-        assert Path(response.path) == pd.audio_path(job_id) and response.media_type == "audio/mpeg"
+        response = await routes.listen_link(TODAY, req(), sig=plan.sign(TODAY, "audio"), session=session)
+        assert await content(response) == b"mp3" and response.media_type == "audio/mpeg"
         with pytest.raises(HTTPException) as error:
-            await routes.listen_link(TODAY, sig=plan.sign(TODAY, 30), session=session)
+            await routes.listen_link(TODAY, req(), sig=plan.sign(TODAY, 30), session=session)
         assert error.value.status_code == 403
         with pytest.raises(HTTPException) as error:
-            await routes.listen_link(TODAY - timedelta(days=3), sig=plan.sign(TODAY - timedelta(days=3), "audio"), session=session)
+            await routes.listen_link(TODAY - timedelta(days=3), req(), sig=plan.sign(TODAY - timedelta(days=3), "audio"), session=session)
         assert error.value.status_code == 404                  # geldige link, geen aflevering
         # Na twee weken werkt dezelfde link niet meer.
         monkeypatch.setattr(plan, "now", lambda: datetime(2027, 1, 9, 7, 0))
         with pytest.raises(HTTPException) as error:
-            await routes.listen_link(TODAY, sig=plan.sign(TODAY, "audio"), session=session)
+            await routes.listen_link(TODAY, req(), sig=plan.sign(TODAY, "audio"), session=session)
         assert error.value.status_code == 410
+
+
+async def test_audio_comes_in_parts_for_podcast_apps(tmp_path):
+    path = tmp_path / "a.mp3"
+    path.write_bytes(bytes(range(100)))
+    for header, status, expected, where in [
+        (None, 200, bytes(range(100)), None), ("bytes=0-1", 206, b"\x00\x01", "bytes 0-1/100"),
+        ("bytes=90-", 206, bytes(range(90, 100)), "bytes 90-99/100"), ("bytes=-5", 206, bytes(range(95, 100)), "bytes 95-99/100"),
+        ("bytes=50-999", 206, bytes(range(50, 100)), "bytes 50-99/100"),
+        ("bytes=9-3", 200, bytes(range(100)), None), ("bytes=0-1,5-6", 200, bytes(range(100)), None), ("bytes=-", 200, bytes(range(100)), None),
+    ]:
+        response = routes.audio_response(path, req(header), "a.mp3")
+        assert (response.status_code, await content(response)) == (status, expected), header
+        assert response.headers.get("content-range") == where and response.headers["content-length"] == str(len(expected))
+    for header in ("bytes=100-", "bytes=-0"):
+        assert routes.audio_response(path, req(header), "a.mp3").status_code == 416
+    head = routes.audio_response(path, req(method="HEAD"), "a.mp3")
+    assert head.body == b"" and head.headers["content-length"] == "100" and head.headers["accept-ranges"] == "bytes"
+
+
+async def test_feed_lists_what_can_still_be_played(db, monkeypatch):
+    monkeypatch.setattr(plan, "now", lambda: datetime(2026, 12, 25, 7, 0))
+    meta = {"blocks": [{"title": "Kaas & brood <b>", "sources": ["Bron: Titel\x07"]}]}
+    for day, status in ((TODAY, "ready"), (TODAY - timedelta(days=1), "failed"), (TODAY - timedelta(days=2), "ready"),
+                        (TODAY - timedelta(days=3), "ready"), (TODAY - timedelta(days=15), "ready")):
+        await put(db, day, status=status, script="A: hallo", title="Kaas & brood", audio_seconds=612.4,
+                  finished_at=datetime.fromisoformat("2026-12-25T05:40:00+00:00"))
+        if day != TODAY - timedelta(days=3):                       # van die dag is het bestand weg
+            pd.audio_path((await episode(db, day))["id"]).write_bytes(b"mp3")
+    async with db() as session:
+        await session.execute(sql("UPDATE podcast_episodes SET script_meta=CAST(:m AS jsonb) WHERE day=:d"), {"m": json.dumps(meta), "d": TODAY})
+        await session.commit()
+        response = await routes.feed_link(sig=plan.sign_feed(), session=session)
+        for wrong in ("", "é", plan.sign(TODAY, "audio")):
+            with pytest.raises(HTTPException) as error:
+                await routes.feed_link(sig=wrong, session=session)
+            assert error.value.status_code == 403
+    assert response.media_type == "application/rss+xml"
+    channel = ET.fromstring(response.body).find("channel")
+    itunes = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
+    assert channel.findtext(itunes + "block") == "Yes"
+    items = channel.findall("item")
+    assert [i.findtext("title") for i in items] == ["Kaas & brood (vrijdag 25 december)", "Kaas & brood (woensdag 23 december)"]
+    first = items[0]
+    assert first.findtext("description") == "Kaas & brood <b>\n  Bron: Titel" and first.findtext(itunes + "duration") == "612"
+    assert first.findtext("pubDate") == "Fri, 25 Dec 2026 05:40:00 +0000"
+    assert first.find("enclosure").attrib == {"url": plan.audio_url(TODAY), "length": "3", "type": "audio/mpeg"}
+    assert (await routes.feed_address())["url"] == plan.feed_url() == f"https://stroom.test/api/podcast-daily/link/feed.xml?sig={plan.sign_feed()}"
+    monkeypatch.delenv("PODCAST_DAILY_PUBLIC_URL")
+    with pytest.raises(HTTPException) as error:
+        await routes.feed_address()
+    assert error.value.status_code == 503
+
+
+def test_feed_and_listener_routes_are_not_swallowed_by_the_id_route():
+    paths = [route.path for route in routes.router.routes]
+    for path in ("/podcast-daily/feed", "/podcast-daily/listener"):
+        assert paths.index(path) < paths.index("/podcast-daily/{job_id}")
+
+
+async def test_feed_over_http_without_login_details(db, monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+
+    from core.db import get_async_session
+
+    monkeypatch.setattr(plan, "now", lambda: datetime(2026, 12, 25, 7, 0))
+    await put(db, TODAY, status="ready", script="A: hallo")
+    pd.audio_path((await episode(db, TODAY))["id"]).write_bytes(b"0123456789")
+    app = FastAPI()
+    app.include_router(routes.router)
+
+    async def session():
+        async with db() as opened:
+            yield opened
+
+    app.dependency_overrides[get_async_session] = session
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://stroom.test") as client:
+        path = lambda url: url.removeprefix("https://stroom.test/api")
+        feed = await client.get(path(plan.feed_url()))
+        assert feed.status_code == 200 and (await client.head(path(plan.feed_url()))).status_code == 200
+        audio = path(ET.fromstring(feed.content).find("channel/item/enclosure").attrib["url"])
+        part = await client.get(audio, headers={"Range": "bytes=2-4"})
+        assert (part.status_code, part.content, part.headers["content-range"]) == (206, b"234", "bytes 2-4/10")
+        head = await client.head(audio)
+        assert (head.status_code, head.headers["content-length"]) == (200, "10")

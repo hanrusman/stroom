@@ -22,6 +22,7 @@ from typing import List
 from sqlalchemy import text as sql
 
 from services import podcast_daily as pd
+from services import podcast_listener as listening
 from services.llm_service import parse_llm_json
 
 log = logging.getLogger(__name__)
@@ -47,7 +48,15 @@ OLDER_HOURS = 48
 MAX_ITEMS = {"story": 4, "followup": 2, "theme": 7, "closing": 3, "long": 1, "leisure": 3, "tip": 1}
 # Hoeveel woorden gesprek een stuk kan dragen, naar wat Stroom ervan heeft.
 POTENTIAL = {"transcript": 900, "summary": 400, "description": 150}
-RERUN = re.compile(r"\b(?:best of|re-?release|from the vault|herhaling|heruitzending|rebroadcast|encore|rerun)\b|\bessentials:", re.I)
+MAX_POTENTIAL = 2000                # een lange aflevering draagt meer, tot dit aantal
+LEAD_CHARS = 400                    # wat de redacteur van elk stuk leest
+AUDIO = ("podcast", "video")
+RERUN = re.compile(r"\b(?:best of|re-?release|from the vault|herhaling|heruitzending|rebroadcast|encore|rerun)\b|\bessentials:"
+                   r"|\bhet beste van 20\d\d\b", re.I)
+# Alleen bij podcasts: in een artikeltitel zijn dit gewone woorden.
+PROMO = re.compile(r"^(?:luister nu\b|welcome to\b|het beste van\b|(?:trailer|teaser)\b)|\b(?:trailer|teaser)\W*$", re.I)
+# De samenvatter kreeg geen tekst, alleen de cookiemelding van de site.
+JUNK = re.compile(r"bevat geen (?:artikel|inhoud)[^.]{0,120}\b(?:cookie|privacy|consent)", re.I)
 LLM_TIMEOUT = 900.0
 LLM_MAX_TOKENS = 20000              # denkmodellen tellen hun denktokens mee
 WEEKDAYS = ("maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag")
@@ -71,6 +80,7 @@ class Item:
     fresh: bool = True              # binnen het venster van deze aflevering
     day: str = ""                   # dag van publicatie, voor stukken van eerder
     has_summary: bool = True
+    level: str = ""                 # 'always' of 'often': hoort de luisteraar zelf al
 
     @property
     def depth(self):
@@ -82,7 +92,20 @@ class Item:
 
     @property
     def rerun(self):
-        return bool(RERUN.search(self.title))
+        return bool(RERUN.search(self.title) or (self.kind == "podcast" and PROMO.search(self.title)))
+
+    @property
+    def usable(self):
+        """Mag de redacteur dit stuk kiezen?"""
+        return not self.rerun and not self.level
+
+    @property
+    def carries(self):
+        """Hoeveel woorden gesprek dit stuk draagt; een lang gesprek meer dan een kort."""
+        base = POTENTIAL[self.depth]
+        if self.depth == "transcript" and self.kind in AUDIO:
+            return max(base, min(MAX_POTENTIAL, 400 + len(self.transcript.split()) // 5))
+        return base
 
 
 @dataclass
@@ -90,10 +113,11 @@ class Material:
     items: List[Item] = field(default_factory=list)
     digests: dict = field(default_factory=dict)      # themanaam -> digesttekst
     earlier: List[str] = field(default_factory=list)  # onderwerpen uit eerdere afleveringen
+    unmatched: List[str] = field(default_factory=list)  # regels uit de luisterlijst zonder bron
 
     @property
     def fresh(self):
-        return [item for item in self.items if item.fresh and not item.rerun]
+        return [item for item in self.items if item.fresh and item.usable]
 
 
 @dataclass
@@ -241,27 +265,44 @@ def script_words(script):
 
 # --- Materiaal -------------------------------------------------------------
 
-def build_material(rows):
+def strip_header(summary):
+    """De kop van een samenvatting eraf: de titelregel en het blok Metadata, tot en met de lijn.
+
+    Die kop maakt een model en klopt vaak niet: verkeerde gast, verkeerd jaar. Titel,
+    bron en datum komen uit de feed. Werkt op de ruwe tekst, dus voor plain()."""
+    summary = (summary or "").split("<details>")[0]
+    header = re.search(r"^#{1,4}\s*Metadata\b", summary[:1500], flags=re.M | re.I)
+    if not header:
+        return summary
+    end = re.compile(r"^\s*-{3,}\s*$|^(?=#{1,4}\s)", re.M).search(summary, header.end())
+    return summary[end.end():] if end else summary
+
+
+def build_material(rows, listener=None):
     """Rijen uit de database (of een export daarvan) -> Material. Verse stukken eerst."""
-    material, older = Material(), 0
+    material, older, listener = Material(), 0, listener or listening.Listener()
     for row in sorted(rows, key=lambda r: not r["fresh"]):
         # De samenvatting eindigt soms met het hele transcript in een uitklapblok.
-        summary = plain((row["summary"] or "").split("<details>")[0])[:8000]
+        summary = plain(strip_header(row["summary"]))[:8000]
+        if JUNK.search(summary[:600]):
+            continue
         body = summary or plain(row["description"])[:1500]
         if len(body.split()) < 12:
             continue
         fresh = bool(row["fresh"])
-        if fresh and sum(item.fresh for item in material.items) >= MAX_FRESH:
-            continue
-        if not fresh:
-            if older >= MAX_OLDER:
-                continue
-            older += 1
-        material.items.append(Item(
+        item = Item(
             number=len(material.items) + 1, title=plain(row["title"])[:200], source=row["source"],
             kind=row["kind"] or "article", topics=list(row["topics"] or []), body=body,
             transcript=(row["transcript"] or "").strip(), fresh=fresh, day=str(row["day"] or ""),
-            has_summary=bool(summary)))
+            has_summary=bool(summary), level=listener.level(row["source"], row.get("source_kind")))
+        # Wat toch niet gekozen mag worden, neemt geen plaats in van wat wel mag.
+        if fresh and item.usable and len(material.fresh) >= MAX_FRESH:
+            continue
+        if not fresh:
+            if not item.usable or older >= MAX_OLDER:
+                continue
+            older += 1
+        material.items.append(item)
     return material
 
 
@@ -272,8 +313,9 @@ def spoken_date(day):
 async def gather(session, hours=None, day=None):
     """Alles van de laatste uren, plus wat er de twee dagen ervoor lag en wat eerder besproken is."""
     hours = hours or window_hours()
+    listener = await listening.load(session)
     rows = (await session.execute(sql("""
-        SELECT i.title, s.name AS source, i.format::text AS kind, i.summary, i.description, i.transcript,
+        SELECT i.title, s.name AS source, s.kind::text AS source_kind, i.format::text AS kind, i.summary, i.description, i.transcript,
                i.published_at >= now() - make_interval(hours => :hours) AS fresh,
                (i.published_at AT TIME ZONE 'Europe/Amsterdam')::date AS day,
                COALESCE((SELECT array_agg(t.name ORDER BY t.name) FROM item_topics it
@@ -286,7 +328,9 @@ async def gather(session, hours=None, day=None):
         ORDER BY fresh DESC, i.published_at DESC
         LIMIT :limit
     """), {"hours": hours, "older": OLDER_HOURS, "limit": MAX_FRESH + MAX_OLDER + 300})).mappings().all()
-    material = build_material(rows)
+    material = build_material(rows, listener)
+    if any(listener.lists.values()):
+        material.unmatched = await listening.unmatched(session, listener)
     digests = (await session.execute(sql("""
         SELECT t.name, d.markdown FROM topic_digests d JOIN topics t ON t.id = d.topic_id
         WHERE d.window_hours = 24 AND d.item_count > 0 AND COALESCE(d.markdown, '') <> ''
@@ -308,7 +352,7 @@ async def gather(session, hours=None, day=None):
 
 
 def capacity_words(items):
-    return sum(POTENTIAL[item.depth] for item in items)
+    return sum(item.carries for item in items)
 
 
 def stats(material):
@@ -317,6 +361,7 @@ def stats(material):
     return {"items": len(fresh), "with_transcript": depths.count("transcript"),
             "with_summary": depths.count("summary"), "description_only": depths.count("description"),
             "reruns": sum(item.fresh and item.rerun for item in material.items),
+            "heard": sum(item.fresh and bool(item.level) for item in material.items),
             "older": sum(not item.fresh for item in material.items),
             "digests": len(material.digests), "earlier_topics": len(material.earlier),
             "sources": len({item.source for item in fresh}), "capacity_words": capacity_words(fresh)}
@@ -361,10 +406,10 @@ def outline_messages(material, plan):
         line = (f"[{item.number}] {item.title} | {item.source} ({item.kind}) | "
                 f"thema: {', '.join(item.topics) or 'geen'} | {DEPTH_LABEL[item.depth]}")
         if seen <= 6:                       # van een bron die veel plaatst, alleen de titels van de rest
-            line += "\n    " + item.body[:260]
+            line += "\n    " + item.body[:LEAD_CHARS]
         lines.append(line)
     older = [f"[{item.number}] {item.day} | {item.title} | {item.source}\n    {item.body[:160]}"
-             for item in material.items if not item.fresh and not item.rerun]
+             for item in material.items if not item.fresh and item.usable]
     spec = ['"title": "titel van de aflevering, hooguit acht woorden"',
             '"stories": [{"title": "...", "question": "de vraag die de presentator stelt", "items": [1, 4], "importance": 4}]']
     parts = [
@@ -427,7 +472,7 @@ def parse_outline(raw, material, plan):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("stories"), list):
         return None
-    known = {item.number: item for item in material.items if not item.rerun}
+    known = {item.number: item for item in material.items if item.usable}
 
     def block(kind, entry, fresh_only=True):
         if not isinstance(entry, dict):
@@ -477,7 +522,7 @@ def parse_outline(raw, material, plan):
 def fallback_outline(material, plan):
     """Zonder bruikbare indeling van het model: drie stukken met de meeste inhoud, van verschillende bronnen."""
     stories, sources = [], set()
-    for item in sorted(material.fresh, key=lambda item: -POTENTIAL[item.depth]):
+    for item in sorted(material.fresh, key=lambda item: -item.carries):
         if item.source not in sources and len(stories) < STORIES:
             sources.add(item.source)
             stories.append(Block("story", item.title, "", [item]))
@@ -493,9 +538,11 @@ def allocate(outline, plan):
     if followup:
         followup.words = FOLLOWUP_WORDS
 
+    def cap(block):
+        return max(150, min(MAX_BLOCK_WORDS, round(capacity_words(block.items) * 1.3)))
+
     def fit(block, wanted, minimum):
-        cap = max(150, min(MAX_BLOCK_WORDS, round(capacity_words(block.items) * 1.3)))
-        block.words = min(cap, max(minimum, round(wanted)))
+        block.words = min(cap(block), max(minimum, round(wanted)))
 
     stories = outline["stories"]
     pool = target * shares["stories"] - (FOLLOWUP_WORDS if followup else 0)
@@ -505,6 +552,19 @@ def allocate(outline, plan):
     for kind in ("theme", "long", "leisure", "closing", "tip"):
         if kind in outline:
             fit(outline[kind], target * shares[kind], 60)
+    # Wat een blok niet kan dragen, gaat naar blokken met ruimte: eerst de verhalen, naar belang.
+    placed = stories + [outline[kind] for kind in ("followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
+    left = target - sum(block.words for block in placed)
+    for group in (stories, [outline[kind] for kind in ("theme", "long", "leisure") if kind in outline]):
+        while left >= 50:
+            room = [block for block in group if block.words < cap(block)]
+            if not room:
+                break
+            weight, share = sum(block.importance for block in room), left
+            for block in room:
+                extra = min(cap(block) - block.words, max(1, round(share * block.importance / weight)), left)
+                block.words += extra
+                left -= extra
     order = stories + [outline[kind] for kind in ("followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
     return order
 
@@ -668,11 +728,13 @@ def block_messages(block, order, names):
                  f"{a} noemt de aflevering, van wie hij is en waarom hij het luisteren waard is, met één of twee "
                  f"concrete details. {b} reageert kort. Geen afscheid; dat volgt vanzelf."]
     material = []
+    # Een langer blok krijgt meer transcript te zien, ongeveer twintig tekens per gevraagd woord.
+    budget_chars = max(TRANSCRIPT_BUDGET[block.kind], round(20 * block.words / len(block.items)))
     for item in block.items:
         text = f"Bron: {item.source} ({item.kind})" + ("" if item.fresh else f", van {item.day}")
         text += f"\nTitel: {item.title}\nSamenvatting, door een model gemaakt:\n{item.body[:BODY_BUDGET[block.kind]]}"
         if len(item.transcript.split()) >= 150:
-            text += f"\n\nUit het transcript of de oorspronkelijke tekst:\n{passages(item.transcript, TRANSCRIPT_BUDGET[block.kind])}"
+            text += f"\n\nUit het transcript of de oorspronkelijke tekst:\n{passages(item.transcript, budget_chars)}"
         material.append(text)
     system = (FORM[block.kind] + RULES).replace("{a}", a).replace("{b}", b)
     user = "\n".join(brief) + "\n\nMateriaal:\n\n" + "\n\n---\n\n".join(material)
@@ -779,6 +841,8 @@ async def write_script(llm, model, material, minutes, wpm=DEFAULT_WPM, concurren
     if plan["shortened"]:
         notes.insert(0, f"Te weinig materiaal voor {minutes} minuten: de aflevering wordt ongeveer "
                         f"{round(words / wpm)} minuten.")
+    if material.unmatched:
+        notes.append("Uit je luisterlijst staan deze bronnen niet in Stroom: " + ", ".join(material.unmatched))
     meta = {
         "plan": plan, "material": stats(material), "outline_source": source, "usage": usage,
         "words": words, "expected_minutes": round(words / wpm, 1), "notes": notes,
@@ -821,12 +885,14 @@ async def run_next(session_maker, llm):
             if not job:
                 return False
             job = dict(job)
-            model = job["script_model"] or await default_model(session)
-            wpm = await measured_wpm(session)
-            material = await gather(session, day=job["day"])
         fields = {"id": str(job["id"]), "queued": job["queued_at"], "now": datetime.now(timezone.utc)}
         written = False
         try:
+            # Binnen het vangnet: een fout in een query zet de dag op 'failed', met een melding.
+            async with session_maker() as session:
+                model = job["script_model"] or await default_model(session)
+                wpm = await measured_wpm(session)
+                material = await gather(session, day=job["day"])
             result = await write_script(llm, model, material, job["minutes"], wpm,
                                         concurrency=int(os.environ.get("PODCAST_DAILY_SCRIPT_CONCURRENCY", "2") or 2))
             turns = pd.parse_script(result["script"])
