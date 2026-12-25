@@ -44,6 +44,7 @@ from routers import research as research_router
 from services import tips_service
 from services import podcast_converter
 from services import podcast_daily
+from services import podcast_script
 from routers import podcast_tests as podcast_tests_router
 from routers import podcast_daily as podcast_daily_router
 from routers import reading_queue as reading_queue_router
@@ -421,6 +422,8 @@ async def lifespan(app: FastAPI):
         worker_tasks.append(asyncio.create_task(podcast_converter.worker(async_session_maker)))
     if podcast_daily.enabled():
         worker_tasks.append(asyncio.create_task(podcast_daily.worker(async_session_maker)))
+        worker_tasks.append(asyncio.create_task(
+            podcast_script.worker(async_session_maker, LLMService(app.state.llm_client))))
 
     # Dossiers die midden in een stap zaten (herstart) verder laten lopen.
     try:

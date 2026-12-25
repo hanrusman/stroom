@@ -30,15 +30,17 @@ async def db(monkeypatch, tmp_path):
         pytest.skip("STROOM_TEST_DB_URL not set")
     conn = await asyncpg.connect(urlunsplit(urlsplit(url)._replace(scheme="postgresql")))
     await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE; CREATE SCHEMA {SCHEMA}; SET search_path TO {SCHEMA};")
-    await conn.execute((Path(__file__).resolve().parents[2] / "schema/migrations/032-podcast-episodes.sql").read_text())
+    for migration in ("032-podcast-episodes.sql", "033-podcast-script.sql"):
+        await conn.execute((Path(__file__).resolve().parents[2] / "schema/migrations" / migration).read_text())
     await conn.close()
     engine = create_async_engine(url, connect_args={"server_settings": {"search_path": SCHEMA}})
     maker = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setenv("PODCAST_DAILY_MEDIA_DIR", str(tmp_path))
     monkeypatch.setenv("PODCAST_DAILY_ENABLED", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    for name in ("PODCAST_GEMINI_API_KEY", "PODCAST_DAILY_MAX_REQUESTS", "PODCAST_DAILY_VOICES", "PODCAST_DAILY_MODEL"):
+    for name in ("PODCAST_GEMINI_API_KEY", "PODCAST_DAILY_MAX_REQUESTS", "PODCAST_DAILY_MODEL", "PODCAST_DAILY_STYLES"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PODCAST_DAILY_VOICES", "Leda,Puck")
     monkeypatch.setattr(pd, "RETRY_BASE_SECONDS", 0.0)
     monkeypatch.setattr(pd, "_paused_until", 0.0)
     yield maker

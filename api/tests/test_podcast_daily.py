@@ -42,7 +42,8 @@ def fast_retries(monkeypatch):
     monkeypatch.setattr(pd, "RETRY_BASE_SECONDS", 0.0)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.delenv("PODCAST_GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("PODCAST_DAILY_VOICES", raising=False)
+    monkeypatch.setenv("PODCAST_DAILY_VOICES", "Leda,Puck")
+    monkeypatch.delenv("PODCAST_DAILY_STYLES", raising=False)
 
 
 def test_parse_script():
@@ -96,6 +97,18 @@ def test_payload_two_speakers_and_one():
     solo = pd.payload([("Daan", "Hoi."), ("Daan", "Nog iets.")], VOICES, "m")
     assert solo["generation_config"]["speech_config"] == [{"voice": "Puck"}]
     assert solo["input"][0]["content"] == [{"type": "text", "text": "Hoi."}, {"type": "text", "text": "Nog iets."}]
+
+
+def test_payload_carries_a_style_per_speaker(monkeypatch):
+    monkeypatch.setenv("PODCAST_DAILY_STYLES", "rustig en zakelijk | droog")
+    styles = pd.speaker_styles(VOICES)
+    assert styles == {"Eva": "rustig en zakelijk", "Daan": "droog"}
+    body = pd.payload([("Daan", "Hoi."), ("Eva", "Dag.")], VOICES, "m", styles)
+    assert body["input"][0]["content"][0]["annotations"] == [{"type": "speech_metadata", "speaker": "Daan", "style": "droog"}]
+    solo = pd.payload([("Eva", "Dag.")], VOICES, "m", styles)
+    assert solo["input"][0]["content"] == [{"type": "text", "text": "Dag.", "annotations": [{"type": "speech_metadata", "style": "rustig en zakelijk"}]}]
+    monkeypatch.setenv("PODCAST_DAILY_STYLES", "|droog")
+    assert pd.speaker_styles(VOICES) == {"Daan": "droog"}
 
 
 def test_audio_from():

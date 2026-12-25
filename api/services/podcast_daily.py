@@ -42,14 +42,16 @@ TEMPO_MIN_WORDS = 40                # onder dit aantal zegt het tempo te weinig
 AUDIO_TOKENS_PER_SECOND = 25
 USD_PER_M_AUDIO_TOKENS = {"gemini-3.8-flash-tts": 9.0, "gemini-3.8-flash-lite-tts": 6.0}
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
-DEFAULT_VOICES = "Leda,Puck"
+# Nederlandstalige bibliotheekstemmen van volwassen leeftijd. De lijst met alle stemmen geeft
+# GET /v1beta/voices?languageCode=nl-NL; Leda en Puck (Uitzoeklab) klinken te jong voor deze podcast.
+DEFAULT_VOICES = "nl-nl-techagent-5,nl-nl-storyteller-2"
 ATTEMPTS = 5
 RETRY_BASE_SECONDS = 10.0
 PAUSE_AFTER_LIMIT_SECONDS = 1800.0
 VOICE_PATTERN = re.compile(r"^[A-Za-z0-9-]{2,40}$")
 COLUMNS = """id, day, minutes, title, status, voices, model, message, words, chunks_total,
     chunks_done, requests, audio_seconds, audio_bytes, cost_usd, created_at, queued_at,
-    started_at, finished_at"""
+    started_at, finished_at, script_model, auto_record"""
 
 _paused_until = 0.0
 
@@ -143,6 +145,12 @@ def resolve_voices(turns, voices=None):
     return mapping
 
 
+def speaker_styles(voices):
+    """Toonaanwijzing per spreker uit PODCAST_DAILY_STYLES ('eerste spreker|tweede spreker'); leeg = geen."""
+    styles = [s.strip() for s in os.environ.get("PODCAST_DAILY_STYLES", "").split("|")]
+    return {speaker: style for speaker, style in zip(voices, styles) if style}
+
+
 def chunk(turns, max_words=CHUNK_WORDS):
     chunks, current, words = [], [], 0
     for turn in turns:
@@ -157,16 +165,27 @@ def chunk(turns, max_words=CHUNK_WORDS):
     return chunks
 
 
-def payload(turns, voices, model):
-    """Het verzoek zoals `render_gemini.py` het stuurt; die vorm is in productie beproefd."""
+def payload(turns, voices, model, styles=None):
+    """Het verzoek zoals `render_gemini.py` het stuurt; die vorm is in productie beproefd.
+    `styles` geeft per spreker een toonaanwijzing mee in het veld `style`."""
+    styles = styles or {}
     present = [speaker for speaker in voices if any(turn[0] == speaker for turn in turns)]
+
+    def annotation(speaker, labelled):
+        meta = {"type": "speech_metadata"}
+        if labelled:
+            meta["speaker"] = speaker
+        if styles.get(speaker):
+            meta["style"] = styles[speaker]
+        return meta
+
     if len(present) == 2:
-        content = [{"type": "text", "text": spoken,
-                    "annotations": [{"type": "speech_metadata", "speaker": speaker}]}
+        content = [{"type": "text", "text": spoken, "annotations": [annotation(speaker, True)]}
                    for speaker, spoken in turns]
         speech = {"speakers": [{"speaker": speaker, "voice": voices[speaker]} for speaker in present]}
     else:  # één spreker in dit stuk: het enkelvoudige formaat, zonder sprekerlabel
-        content = [{"type": "text", "text": spoken} for _, spoken in turns]
+        content = [{"type": "text", "text": spoken, "annotations": [annotation(speaker, False)]}
+                   if styles.get(speaker) else {"type": "text", "text": spoken} for speaker, spoken in turns]
         speech = [{"voice": voices[present[0]]}]
     return {
         "model": model,
@@ -268,7 +287,7 @@ async def synthesize(client, body, reserve):
 
 async def render_chunk(client, turns, voices, model, directory, reserve):
     """Geeft (pad, seconden, betaalde tokens, tempo buiten de band)."""
-    body = payload(turns, voices, model)
+    body = payload(turns, voices, model, speaker_styles(voices))
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:20]
     target = directory / f"{digest}.pcm"
     words = word_count(turns)
@@ -344,7 +363,10 @@ def public_job(row, with_script=False):
     for key in ("created_at", "queued_at", "started_at", "finished_at"):
         data[key] = data[key].isoformat() if data.get(key) else None
     data["audio_url"] = f"/api/podcast-daily/{data['id']}/audio" if data["status"] == "ready" else None
-    if not with_script:
+    meta = data.pop("script_meta", None)
+    if with_script:
+        data["script_meta"] = json.loads(meta) if isinstance(meta, str) else meta
+    else:
         data.pop("script", None)
     return data
 
@@ -522,7 +544,7 @@ async def enqueue(session, script, day=None, minutes=None, title=None, voices=No
                 minutes=COALESCE(:minutes, minutes), title=COALESCE(:title, title), status='queued',
                 message=NULL, words=:words, chunks_total=:chunks, chunks_done=0, requests=0,
                 audio_seconds=NULL, audio_bytes=NULL, cost_usd=0, queued_at=now(),
-                started_at=NULL, finished_at=NULL
+                started_at=NULL, finished_at=NULL, script_model=NULL, script_meta=NULL
             WHERE id=:id RETURNING {COLUMNS}
         """), {**params, "id": existing["id"]})).mappings().one()
     else:

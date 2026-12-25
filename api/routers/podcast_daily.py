@@ -9,7 +9,9 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text as sql
 
 from core.db import get_async_session
+from pipeline.digest_model_map import RetiredModelError, resolve_model
 from services import podcast_daily as pd
+from services import podcast_script as ps
 
 router = APIRouter(prefix="/podcast-daily", tags=["Dagpodcast"])
 
@@ -28,6 +30,20 @@ class RenderRequest(BaseModel):
         return value
 
 
+class PlanRequest(BaseModel):
+    minutes: Optional[Literal[15, 30, 60]] = None     # None = deze dag geen aflevering
+    auto_record: bool = True
+
+
+class ScriptRequest(BaseModel):
+    minutes: Optional[Literal[15, 30, 60]] = None
+    model: Optional[str] = Field(None, min_length=1, max_length=80)
+    auto_record: Optional[bool] = None
+
+
+DISABLED = "De dagpodcast staat uit: zet PODCAST_DAILY_ENABLED en de Gemini-sleutel."
+
+
 @router.get("")
 async def overview(session=Depends(get_async_session)):
     rows = (await session.execute(sql(
@@ -39,9 +55,83 @@ async def overview(session=Depends(get_async_session)):
 @router.post("", status_code=202)
 async def render(body: RenderRequest, session=Depends(get_async_session)):
     if not pd.enabled():
-        raise HTTPException(503, "De dagpodcast staat uit: zet PODCAST_DAILY_ENABLED en de Gemini-sleutel.")
+        raise HTTPException(503, DISABLED)
     return await pd.enqueue(session, body.script, day=body.day, minutes=body.minutes,
                             title=body.title, voices=body.voices)
+
+
+@router.get("/material")
+async def material(session=Depends(get_async_session)):
+    """Wat er nu ligt om een script van te maken, en welke lengte dat kan dragen."""
+    found = await ps.gather(session)
+    wpm = await ps.measured_wpm(session)
+    lengths = {}
+    for minutes in (15, 30, 60):
+        try:
+            lengths[str(minutes)] = ps.budget(minutes, wpm, found)
+        except ps.ScriptError as exc:
+            lengths[str(minutes)] = {"error": str(exc)}
+    return {"hours": ps.window_hours(), **ps.stats(found), "lengths": lengths}
+
+
+@router.put("/days/{day}")
+async def plan(day: date, body: PlanRequest, session=Depends(get_async_session)):
+    """De lengtekeuze voor een dag. Het script wordt pas geschreven als erom gevraagd wordt."""
+    existing = (await session.execute(sql("SELECT id, status FROM podcast_episodes WHERE day=:day"),
+                                      {"day": day})).mappings().first()
+    if body.minutes is None:
+        if existing and existing["status"] != "planned":
+            raise HTTPException(409, "Deze dag heeft al een aflevering; verwijder die eerst.")
+        await session.execute(sql("DELETE FROM podcast_episodes WHERE day=:day AND status='planned'"), {"day": day})
+        await session.commit()
+        return {"day": day.isoformat(), "minutes": None, "status": None}
+    params = {"day": day, "minutes": body.minutes, "auto": body.auto_record}
+    if existing:
+        row = (await session.execute(sql(f"""
+            UPDATE podcast_episodes SET minutes=:minutes, auto_record=:auto WHERE day=:day RETURNING {pd.COLUMNS}
+        """), params)).mappings().one()
+    else:
+        row = (await session.execute(sql(f"""
+            INSERT INTO podcast_episodes(id, day, minutes, status, model, auto_record)
+            VALUES (gen_random_uuid(), :day, :minutes, 'planned', :model, :auto) RETURNING {pd.COLUMNS}
+        """), {**params, "model": pd.model_name()})).mappings().one()
+    await session.commit()
+    return pd.public_job(row)
+
+
+@router.post("/days/{day}/script", status_code=202)
+async def write(day: date, body: Optional[ScriptRequest] = None, session=Depends(get_async_session)):
+    """Vraag het script voor een dag aan; de worker schrijft het uit het materiaal van de laatste uren."""
+    body = body or ScriptRequest()
+    if not pd.enabled():
+        raise HTTPException(503, DISABLED)
+    if body.model:
+        try:
+            resolve_model(body.model)
+        except RetiredModelError as exc:
+            raise HTTPException(400, str(exc)) from None
+    existing = (await session.execute(sql("SELECT id, status, minutes FROM podcast_episodes WHERE day=:day FOR UPDATE"),
+                                      {"day": day})).mappings().first()
+    if existing and existing["status"] in ("scripting", "rendering"):
+        raise HTTPException(409, "Voor deze dag wordt al een script geschreven of een opname gemaakt.")
+    minutes = body.minutes or (existing["minutes"] if existing else None)
+    if not minutes:
+        raise HTTPException(422, "Kies eerst een lengte: 15, 30 of 60 minuten.")
+    params = {"day": day, "minutes": minutes, "model": body.model, "auto": body.auto_record}
+    if existing:
+        row = (await session.execute(sql(f"""
+            UPDATE podcast_episodes SET status='scripting', minutes=:minutes, script_model=:model, message=NULL,
+                auto_record=COALESCE(:auto, auto_record), queued_at=now(), finished_at=NULL
+            WHERE day=:day RETURNING {pd.COLUMNS}
+        """), params)).mappings().one()
+    else:
+        row = (await session.execute(sql(f"""
+            INSERT INTO podcast_episodes(id, day, minutes, status, model, script_model, auto_record, queued_at)
+            VALUES (gen_random_uuid(), :day, :minutes, 'scripting', :tts, :model, COALESCE(:auto, true), now())
+            RETURNING {pd.COLUMNS}
+        """), {**params, "tts": pd.model_name()})).mappings().one()
+    await session.commit()
+    return pd.public_job(row)
 
 
 @router.get("/{job_id}")
@@ -66,13 +156,28 @@ async def audio(job_id: UUID, session=Depends(get_async_session)):
 async def retry(job_id: UUID, session=Depends(get_async_session)):
     """Een mislukte opname opnieuw in de rij; stukken die al af waren, komen uit de cache."""
     if not pd.enabled():
-        raise HTTPException(503, "De dagpodcast staat uit: zet PODCAST_DAILY_ENABLED en de Gemini-sleutel.")
+        raise HTTPException(503, DISABLED)
     row = (await session.execute(sql(f"""
         UPDATE podcast_episodes SET status='queued', message=NULL, queued_at=now(), finished_at=NULL
         WHERE id=:id AND status='failed' AND script IS NOT NULL RETURNING {pd.COLUMNS}
     """), {"id": job_id})).mappings().first()
     if not row:
         raise HTTPException(409, "Alleen een mislukte opname kan opnieuw.")
+    await session.commit()
+    return pd.public_job(row)
+
+
+@router.post("/{job_id}/record", status_code=202)
+async def record(job_id: UUID, session=Depends(get_async_session)):
+    """Een geschreven script dat op akkoord wachtte, naar de opname."""
+    if not pd.enabled():
+        raise HTTPException(503, DISABLED)
+    row = (await session.execute(sql(f"""
+        UPDATE podcast_episodes SET status='queued', message=NULL, queued_at=now()
+        WHERE id=:id AND status='scripted' RETURNING {pd.COLUMNS}
+    """), {"id": job_id})).mappings().first()
+    if not row:
+        raise HTTPException(409, "Alleen een geschreven script dat op akkoord wacht, kan naar de opname.")
     await session.commit()
     return pd.public_job(row)
 

@@ -34,6 +34,8 @@ class ModelDefaults(BaseModel):
     digest_weekly: DigestModel = "opus"
     ask: DigestModel = "qwen"
     score: DigestModel = "cloud-kimi"
+    # Schrijft het script van de dagpodcast (services/podcast_script.py).
+    podcast_script: DigestModel = "cloud-kimi"
 
 
 class Settings(BaseModel):
@@ -42,7 +44,7 @@ class Settings(BaseModel):
 
 DEFAULTS = ModelDefaults(
     expand="qwen", distill="qwen", digest="opus", digest_weekly="opus",
-    ask="qwen", score="cloud-kimi",
+    ask="qwen", score="cloud-kimi", podcast_script="cloud-kimi",
 )
 
 

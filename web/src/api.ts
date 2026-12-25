@@ -589,6 +589,7 @@ export interface ModelDefaults {
   digest_weekly: DigestModel;
   ask: DigestModel;
   score: DigestModel;
+  podcast_script: DigestModel;
 }
 
 export interface AskAnswer {
