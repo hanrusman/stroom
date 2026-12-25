@@ -17,7 +17,7 @@ import os
 import re
 import statistics
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List
 
 from sqlalchemy import text as sql
 
