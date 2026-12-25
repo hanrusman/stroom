@@ -1,16 +1,19 @@
+import re
 import shutil
 from datetime import date, timedelta
-from typing import Dict, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import text as sql
 
 from core.db import get_async_session
 from pipeline.digest_model_map import RetiredModelError, resolve_model
 from services import podcast_daily as pd
+from services import podcast_feed as feed
+from services import podcast_listener as listening
 from services import podcast_plan as planner
 from services import podcast_script as ps
 
@@ -40,6 +43,15 @@ class ScriptRequest(BaseModel):
     minutes: Optional[Literal[15, 30, 60]] = None
     model: Optional[str] = Field(None, min_length=1, max_length=80)
     auto_record: Optional[bool] = None
+
+
+SourceLine = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class ListenerRequest(BaseModel):
+    """Bronnen die nooit naverteld worden: "Naam" of "Naam|podcast"."""
+    always: List[SourceLine] = Field(default_factory=list, max_length=100)
+    often: List[SourceLine] = Field(default_factory=list, max_length=100)
 
 
 DISABLED = "De dagpodcast staat uit: zet PODCAST_DAILY_ENABLED en de Gemini-sleutel."
@@ -73,6 +85,28 @@ async def material(session=Depends(get_async_session)):
         except ps.ScriptError as exc:
             lengths[str(minutes)] = {"error": str(exc)}
     return {"hours": ps.window_hours(), **ps.stats(found), "lengths": lengths}
+
+
+@router.get("/listener")
+async def listener(session=Depends(get_async_session)):
+    """Welke bronnen de luisteraar zelf al hoort, en welke regels bij geen actieve bron horen."""
+    found = await listening.load(session)
+    return {**found.lists, "unmatched": await listening.unmatched(session, found)}
+
+
+@router.put("/listener")
+async def set_listener(body: ListenerRequest, session=Depends(get_async_session)):
+    saved = await listening.save(session, body.always, body.often)
+    return {**saved.lists, "unmatched": await listening.unmatched(session, saved)}
+
+
+@router.get("/feed")
+async def feed_address():
+    """Het adres om in een podcastapp te plakken. Alleen na inloggen: wie het heeft, kan meeluisteren."""
+    url = planner.feed_url()
+    if not url:
+        raise HTTPException(503, "De feed heeft PODCAST_DAILY_PUBLIC_URL en een sleutel voor de links nodig.")
+    return {"url": url}
 
 
 @router.put("/days/{day}")
@@ -153,9 +187,59 @@ async def choose_link(day: date, minutes: int, request: Request, background: Bac
     return {"day": day.isoformat(), "minutes": minutes}
 
 
-@router.get("/link/{day}/audio.mp3")
-async def listen_link(day: date, sig: str = "", session=Depends(get_async_session)):
-    """De link uit de melding 'staat klaar': de audio van die dag, zonder login."""
+def audio_response(path, request: Request, filename: str):
+    """De mp3, heel of het deel uit de Range-header. Podcastapps spoelen en hervatten
+    met delen, en de FileResponse van deze Starlette-versie (0.38) kan dat niet."""
+    size = path.stat().st_size
+    headers = {"Cache-Control": "private, no-store", "Accept-Ranges": "bytes",
+               "Content-Disposition": f'inline; filename="{filename}"'}
+    match = re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})", request.headers.get("range", "").strip())
+    start, end, status = 0, size - 1, 200
+    if match and any(match.groups()):
+        first, last = match.groups()
+        if first:
+            start, end = int(first), min(int(last) if last else size - 1, size - 1)
+        else:                                   # de laatste zoveel bytes
+            start = max(0, size - int(last))
+        if start >= size or (not first and not int(last)):
+            return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"})
+        if first and last and int(last) < start:        # ongeldig bereik: negeren, zoals de standaard zegt
+            start, end = 0, size - 1
+        else:
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers, media_type="audio/mpeg")
+
+    def chunks():
+        left = end - start + 1
+        with path.open("rb") as file:
+            file.seek(start)
+            while left > 0 and (data := file.read(min(256 * 1024, left))):
+                left -= len(data)
+                yield data
+
+    return StreamingResponse(chunks(), status_code=status, headers=headers, media_type="audio/mpeg")
+
+
+@router.api_route("/link/feed.xml", methods=["GET", "HEAD"])
+async def feed_link(sig: str = "", session=Depends(get_async_session)):
+    """De podcastfeed. Geen login: podcastapps kunnen niet inloggen, de handtekening is het bewijs."""
+    if not planner.valid_feed(sig):
+        raise HTTPException(403, "Deze link klopt niet.")
+    today = planner.now().date()
+    rows = (await session.execute(sql("""
+        SELECT id, day, title, script_meta, audio_seconds, finished_at FROM podcast_episodes
+        WHERE status='ready' AND day BETWEEN :first AND :today ORDER BY day DESC
+    """), {"first": today - timedelta(days=planner.LISTEN_DAYS), "today": today})).mappings().all()
+    return Response(feed.build(rows), media_type="application/rss+xml",
+                    headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex"})
+
+
+@router.api_route("/link/{day}/audio.mp3", methods=["GET", "HEAD"])
+async def listen_link(day: date, request: Request, sig: str = "", session=Depends(get_async_session)):
+    """De link uit de melding 'staat klaar' en uit de feed: de audio van die dag, zonder login."""
     if not planner.valid(day, "audio", sig):
         raise HTTPException(403, "Deze link klopt niet.")
     today = planner.now().date()
@@ -166,8 +250,7 @@ async def listen_link(day: date, sig: str = "", session=Depends(get_async_sessio
     path = pd.audio_path(job_id) if job_id else None
     if not path or not path.is_file():
         raise HTTPException(404, "Audio is nog niet beschikbaar.")
-    return FileResponse(path, media_type="audio/mpeg", filename=f"stroom-dagpodcast-{day.isoformat()}.mp3",
-                        content_disposition_type="inline", headers={"Cache-Control": "private, no-store"})
+    return audio_response(path, request, f"stroom-dagpodcast-{day.isoformat()}.mp3")
 
 
 @router.get("/{job_id}")

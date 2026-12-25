@@ -5,6 +5,7 @@ import pytest
 
 from services import podcast_daily as pd
 from services import podcast_script as ps
+from services.podcast_listener import Listener
 
 pytestmark = pytest.mark.unit
 
@@ -151,7 +152,7 @@ def test_material_strips_the_transcript_appendix_and_marks_reruns():
     assert [i.title for i in found.fresh] == ["Gesprek", "Kort bericht"]       # zonder de herhaling
     assert found.items[2].kind == "article" and found.items[2].topics == []
     assert ps.stats(found) == {"items": 2, "with_transcript": 1, "with_summary": 0, "description_only": 1,
-                               "reruns": 1, "older": 1, "digests": 0, "earlier_topics": 0, "sources": 2,
+                               "reruns": 1, "heard": 0, "older": 1, "digests": 0, "earlier_topics": 0, "sources": 2,
                                "capacity_words": 1050}
 
 
@@ -224,10 +225,10 @@ def test_words_follow_importance_and_what_the_material_carries():
     pool = 2550 * 0.94
     assert [b.words for b in order[:3]] == [round(pool * 5 / 9), round(pool * 3 / 9), ps.MIN_STORY_WORDS]
     assert order[3].words == round(2550 * 0.06)
-    # Zonder tip gaat dat aandeel naar de verhalen; een dun stuk krijgt niet meer dan het kan dragen.
+    # Een dun stuk krijgt niet meer dan het kan dragen; wat overblijft gaat naar wie ruimte heeft.
     thin = [ps.Block("story", "Dun", "", [item(1, "description")], 5), ps.Block("story", "Dik", "", found.items[0:4], 1)]
     order = ps.allocate({"stories": thin}, plan)
-    assert [b.words for b in order] == [195, round(2550 * 1 / 6)]
+    assert [b.words for b in order] == [195, 2080]                  # 4 x 400 x 1,3: ook dat heeft een plafond
     # Een half uur: verdieping, slot en een vervolg dat van de verhalen afgaat.
     plan = ps.budget(30, 170, material(14))
     blocks = {"stories": [ps.Block("story", f"V{n}", "", found.items[n:n + 2], 3) for n in range(3)],
@@ -307,7 +308,8 @@ async def test_a_quarter_is_three_stories_by_importance_and_a_tip():
     assert all(model == "test-model" for model, _ in llm.calls) and meta["usage"]["calls"] == 5
     assert [b["kind"] for b in meta["blocks"]] == ["story", "story", "story", "tip"]
     targets = [b["target_words"] for b in meta["blocks"]]
-    assert targets[0] > targets[1] > targets[2] and targets[0] == min(1040, round(2550 * 0.94 * 5 / 10))
+    # Verhaal 1 en 2 zitten op hun plafond (400 x 1,3 per stuk); de rest gaat naar verhaal 3.
+    assert targets == [1040, 520, 837, 153] and sum(targets) == 2550
     lines = result["script"].splitlines()
     assert lines[-1] == "Mirjam: Alles wat we noemden staat in Stroom, met de bron erbij. Tot morgen."
     assert {line.split(":")[0] for line in lines} == {"Mirjam", "Ruben"}
@@ -389,3 +391,62 @@ def test_hosts_setting(monkeypatch):
     assert ps.hosts() == ["Noor", "Bram"]
     monkeypatch.setenv("PODCAST_DAILY_HOSTS", "Alleen")
     assert ps.hosts() == ["Alleen", "Mirjam"]
+
+
+def rows_for(*titles, source="Bron", kind="podcast", source_kind="podcast", summary="woord " * 80, transcript=""):
+    return [{"title": title, "source": source, "kind": kind, "source_kind": source_kind, "summary": summary, "description": "",
+             "transcript": transcript, "fresh": True, "day": "2026-12-24", "topics": []} for title in titles]
+
+
+def test_summary_header_goes_before_anyone_reads_it():
+    raw = ("# Dr. Verkeerd: een gesprek\n\n## Metadata\n- **Guest**: Dr. Verkeerd\n- **Date**: 2024\n\n---\n\n"
+           "## Key takeaways\n1. **Controle is het knelpunt:** " + "kern " * 70 + "\n\n---\nTweede deel")
+    body = ps.build_material(rows_for("Gesprek", summary=raw)).items[0].body
+    assert body.startswith("Key takeaways") and "Verkeerd" not in body and "2024" not in body and "Tweede deel" in body
+    # Zonder lijn eindigt de kop bij het volgende kopje; zonder kopje blijft de tekst heel.
+    assert ps.strip_header("# T\n## Metadata\n- x\n## Kern\ntekst").strip() == "## Kern\ntekst"
+    assert ps.strip_header("# T\n## Metadata\n- x") == "# T\n## Metadata\n- x"
+    assert ps.strip_header("Kern: gewoon.\n\n---\nmeer") == "Kern: gewoon.\n\n---\nmeer" and ps.strip_header(None) == ""
+
+
+def test_promos_and_empty_summaries_are_dropped():
+    podcasts = rows_for("Luister nu: Nieuwe reeks", "Welcome to the show", "Nieuwe reeks: trailer", "Het beste van 2026", "Gewoon gesprek")
+    articles = rows_for("Welcome to the age of agents", "Tweede trailer van de film is uit", "Het beste van twee werelden", kind="article")
+    assert [i.title for i in ps.build_material(podcasts + articles).fresh] == [
+        "Gewoon gesprek", "Welcome to the age of agents", "Tweede trailer van de film is uit", "Het beste van twee werelden"]
+    junk = "Kern: De aangeleverde tekst bevat geen artikel over robots, maar uitsluitend de cookie- en privacymelding. " + "woord " * 80
+    assert ps.build_material(rows_for("Robots", summary=junk)).items == []
+    real = "De toezichthouder beboet sites om hun cookie- en privacymelding. " + "woord " * 80
+    assert len(ps.build_material(rows_for("Boete", summary=real)).items) == 1
+
+
+def test_what_the_listener_hears_himself_is_never_chosen():
+    listener = Listener({"always": ["Nieuws  Vandaag|podcast"], "often": ["het gesprek", 7, ""]})
+    rows = (rows_for("Aflevering", source="Nieuws Vandaag ") + rows_for("Bericht", source="Nieuws Vandaag", source_kind="rss")
+            + rows_for("Interview", source="Het Gesprek") + rows_for("A", "B", source="Vrij"))
+    older = {**rows_for("Oud interview", source="Het Gesprek")[0], "fresh": False}
+    found = ps.build_material(rows + [older], listener)
+    assert [i.title for i in found.fresh] == ["Bericht", "A", "B"] and ps.stats(found)["heard"] == 2
+    assert "Oud interview" not in [i.title for i in found.items]
+    text = ps.outline_messages(found, ps.budget(15, 170, material()))[1]["content"]
+    assert "Interview" not in text and "Aflevering" not in text
+    # Ook als het model toch zo'n nummer noemt.
+    numbers = {i.title: i.number for i in found.items}
+    raw = outline_json([([numbers["Aflevering"]], 5), ([numbers["Bericht"]], 3), ([numbers["A"]], 3)])
+    _, outline = ps.parse_outline(raw, found, {"form": 15})
+    assert [s.items[0].title for s in outline["stories"]] == ["Bericht", "A"]
+    assert listener.unmatched([("Nieuws Vandaag", "rss")]) == ["Nieuws  Vandaag|podcast", "het gesprek"]
+    assert Listener("onzin").level("Nieuws Vandaag") == "" and Listener({"always": "tekst"}).lists["always"] == []
+
+
+def test_a_long_conversation_carries_more_and_shows_more_transcript():
+    long = item(1, transcript="woord " * 9000)
+    long.kind = "podcast"
+    short = item(2, transcript="woord " * 1000)
+    short.kind = "podcast"
+    assert (long.carries, short.carries, item(3, "transcript").carries) == (2000, 900, 900)
+    long.transcript = "Er zijn 40 dingen. " * 5000
+    block = ps.Block("story", "Lang", "", [long], words=1500)
+    small = ps.Block("story", "Kort", "", [long], words=200)
+    size = lambda b: len(ps.block_messages(b, [b], ["A", "B"])[1]["content"])
+    assert size(block) > 28000 and size(small) < 11000
