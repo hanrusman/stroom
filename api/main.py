@@ -438,7 +438,8 @@ async def lifespan(app: FastAPI):
         worker_tasks.append(asyncio.create_task(
             podcast_plan.worker(async_session_maker, app.state.http_client)))
         print(f"[lifespan] dagplanner podcast aan: vraag om {podcast_plan.ask_at():%H:%M}, "
-              f"maken om {podcast_plan.make_at():%H:%M}", flush=True)
+              f"maken om {podcast_plan.make_at():%H:%M}, links ondertekend met "
+              f"{podcast_plan.secret_source()}", flush=True)
 
     # Dossiers die midden in een stap zaten (herstart) verder laten lopen.
     try:

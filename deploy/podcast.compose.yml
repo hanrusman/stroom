@@ -24,6 +24,8 @@ services:
       # Dagplanner: avondvraag via ntfy, opname in de vroege ochtend.
       PODCAST_DAILY_AUTO: ${PODCAST_DAILY_AUTO:-0}
       PODCAST_DAILY_PUBLIC_URL: ${PODCAST_DAILY_PUBLIC_URL:-}
+      # Eigen sleutel voor de ondertekende links; leeg = het interne token.
+      PODCAST_DAILY_LINK_SECRET: ${PODCAST_DAILY_LINK_SECRET:-}
       PODCAST_DAILY_ASK_AT: ${PODCAST_DAILY_ASK_AT:-20:00}
       PODCAST_DAILY_MAKE_AT: ${PODCAST_DAILY_MAKE_AT:-05:30}
 

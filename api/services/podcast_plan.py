@@ -94,6 +94,12 @@ def _secret() -> str:
     return (os.environ.get("PODCAST_DAILY_LINK_SECRET") or os.environ.get("STROOM_INTERNAL_TOKEN") or "").strip()
 
 
+def secret_source() -> str:
+    if (os.environ.get("PODCAST_DAILY_LINK_SECRET") or "").strip():
+        return "PODCAST_DAILY_LINK_SECRET"
+    return "STROOM_INTERNAL_TOKEN" if _secret() else "geen sleutel"
+
+
 def sign(day: date, what) -> str:
     secret = _secret()
     if not secret:
