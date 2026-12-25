@@ -114,10 +114,10 @@ async def notify(client: httpx.AsyncClient, title: str, body: str, *, actions=No
                  click: Optional[str] = None, priority: int = 3, tags: str = "studio_microphone") -> bool:
     """Stuur een melding. De titel gaat als header mee en moet dus ASCII zijn;
     alles met accenten hoort in de tekst."""
-    topic = os.environ.get("NTFY_TOPIC", "")
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not topic:
         return False
-    endpoint = os.environ.get("NTFY_ENDPOINT", "https://ntfy.sh").rstrip("/")
+    endpoint = (os.environ.get("NTFY_ENDPOINT", "").strip() or "https://ntfy.sh").rstrip("/")
     headers = {"Title": title, "Priority": str(priority), "Tags": tags}
     if actions:
         headers["Actions"] = "; ".join(f"http, {label}, {url}, method=POST, clear=true" for label, url in actions)
