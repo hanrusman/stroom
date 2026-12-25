@@ -28,6 +28,7 @@ CREATE TABLE sources(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, k
 CREATE TABLE topics(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text);
 CREATE TABLE items(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_id uuid, title text, format text,
     quality_score smallint, summary text, description text, transcript text, published_at timestamptz, status text DEFAULT 'new');
+CREATE TABLE reading_queue(user_id uuid, item_id uuid);
 CREATE TABLE item_topics(item_id uuid, topic_id uuid);
 CREATE TABLE topic_digests(topic_id uuid, window_hours int, item_count int, markdown text, generated_at timestamptz);
 CREATE TABLE app_settings(key text PRIMARY KEY, value jsonb, updated_at timestamptz);
@@ -265,13 +266,13 @@ async def test_a_replaced_request_discards_the_older_result(db):
 async def test_the_listener_list_is_stored_and_filters_the_material(db):
     await seed(db, count=3)
     async with db() as session:
-        assert await routes.listener(session) == {"always": [], "often": [], "unmatched": []}
+        assert await routes.listener(session) == {"always": [], "often": [], "seldom": [], "unmatched": []}
         heard = (await session.execute(sql("INSERT INTO sources(name, kind) VALUES ('Ochtendnieuws', 'podcast') RETURNING id"))).scalar()
         await session.execute(sql("""INSERT INTO items(source_id, title, format, summary, published_at)
             VALUES (:s, 'Van vanochtend', 'podcast', :t, now())"""), {"s": heard, "t": "woord " * 80})
         await session.commit()
         saved = await routes.set_listener(routes.ListenerRequest(always=[" Ochtendnieuws|podcast "], often=["Bestaat niet"]), session)
-        assert saved == {"always": ["Ochtendnieuws|podcast"], "often": ["Bestaat niet"], "unmatched": ["Bestaat niet"]}
+        assert saved == {"always": ["Ochtendnieuws|podcast"], "often": ["Bestaat niet"], "seldom": [], "unmatched": ["Bestaat niet"]}
         assert await routes.listener(session) == saved
         found = await ps.gather(session)
     assert [i.title for i in found.fresh] == ["Stuk 1", "Stuk 2", "Stuk 3"] and ps.stats(found)["heard"] == 1
@@ -287,3 +288,31 @@ async def test_a_query_error_fails_the_day_instead_of_retrying_forever(db):
     assert await ps.run_next(db, FakeLLM("{}")) is True
     failed = await row(db)
     assert failed["status"] == "failed" and "serverlogs" in failed["message"]
+
+
+async def test_the_editor_setting_switches_the_editor_and_feeds_it_scores(db):
+    from services import podcast_editor as pe
+
+    source, _ = await seed(db, count=6)
+    async with db() as session:
+        assert (await routes.editor(session))["active"] is False
+        assert (await ps.gather(session)).editor is None
+        saved = await routes.set_editor(routes.EditorRequest(profile="Houdt van kaas.", news=["Wired|rss"]), session)
+        assert saved["active"] is True
+        await session.execute(sql("INSERT INTO reading_queue SELECT gen_random_uuid(), id FROM items WHERE title='Stuk 3'"))
+        used = (await session.execute(sql("SELECT id::text FROM items WHERE title='Stuk 1'"))).scalar()
+        meta = {"topics": [], "blocks": [{"kind": "story", "item_ids": [used], "sources": []},
+                                         {"kind": "story", "sources": ["Wired: Stuk 2"]}, {"kind": "tip", "sources": ["Wired: Stuk 4"]}]}
+        await session.execute(sql("""INSERT INTO podcast_episodes(id, day, minutes, status, script, model, script_meta)
+            VALUES (gen_random_uuid(), :day, 15, 'ready', 'Mirjam: Hallo.', 'm', CAST(:meta AS jsonb))"""),
+                              {"day": DAY - timedelta(days=1), "meta": json.dumps(meta)})
+        await session.commit()
+        found = await ps.gather(session, day=DAY)
+        averages = await ps.averages(session)
+    assert averages == ({str(source): 7.5}, {"article": 7.5})
+    assert [i.title for i in found.fresh] == ["Stuk 3", "Stuk 4", "Stuk 5", "Stuk 6"] and ps.stats(found)["used"] == 2
+    # Score 8, min een half punt omdat artikelen hier gemiddeld 7,5 krijgen, plus 2 omdat hij bewaard is.
+    assert [i.priority for i in found.fresh] == [9.5, 6.5, 5.5, 4.5] and all(i.news for i in found.fresh)
+    async with db() as session:
+        await routes.set_editor(routes.EditorRequest(enabled=False, profile="Houdt van kaas."), session)
+        assert (await ps.gather(session)).editor is None and (await pe.load(session)).profile == "Houdt van kaas."

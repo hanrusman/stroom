@@ -152,7 +152,7 @@ def test_material_strips_the_transcript_appendix_and_marks_reruns():
     assert [i.title for i in found.fresh] == ["Gesprek", "Kort bericht"]       # zonder de herhaling
     assert found.items[2].kind == "article" and found.items[2].topics == []
     assert ps.stats(found) == {"items": 2, "with_transcript": 1, "with_summary": 0, "description_only": 1,
-                               "reruns": 1, "heard": 0, "older": 1, "digests": 0, "earlier_topics": 0, "sources": 2,
+                               "reruns": 1, "heard": 0, "used": 0, "older": 1, "digests": 0, "earlier_topics": 0, "sources": 2,
                                "capacity_words": 1050}
 
 
