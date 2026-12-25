@@ -9,6 +9,25 @@ services:
       PODCAST_MEDIA_DIR: /data/podcast-tests
       # CosyVoice exceeds this guest's memory (see PODCAST.md); opt in via the root .env.
       PODCAST_ENABLED_MODELS: ${PODCAST_ENABLED_MODELS:-kittentts,omnivoice}
+      # Dagpodcast via Gemini TTS (see PODCAST.md). Off until the root .env opts in.
+      PODCAST_DAILY_ENABLED: ${PODCAST_DAILY_ENABLED:-0}
+      PODCAST_GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      PODCAST_DAILY_MAX_REQUESTS: ${PODCAST_DAILY_MAX_REQUESTS:-40}
+      PODCAST_DAILY_MEDIA_DIR: /data/podcast-daily
+      PODCAST_DAILY_VOICES: ${PODCAST_DAILY_VOICES:-nl-nl-techagent-5,nl-nl-storyteller-2}
+      PODCAST_DAILY_STYLES: ${PODCAST_DAILY_STYLES:-}
+      PODCAST_DAILY_HOSTS: ${PODCAST_DAILY_HOSTS:-Mirjam,Ruben}
+      PODCAST_DAILY_MODEL: ${PODCAST_DAILY_MODEL:-gemini-3.8-flash-tts}
+      PODCAST_DAILY_MP3_LEVEL: ${PODCAST_DAILY_MP3_LEVEL:-0.6}
+      PODCAST_DAILY_HOURS: ${PODCAST_DAILY_HOURS:-24}
+      PODCAST_DAILY_SCRIPT_CONCURRENCY: ${PODCAST_DAILY_SCRIPT_CONCURRENCY:-2}
+      # Dagplanner: avondvraag via ntfy, opname in de vroege ochtend.
+      PODCAST_DAILY_AUTO: ${PODCAST_DAILY_AUTO:-0}
+      PODCAST_DAILY_PUBLIC_URL: ${PODCAST_DAILY_PUBLIC_URL:-}
+      # Eigen sleutel voor de ondertekende links; leeg = het interne token.
+      PODCAST_DAILY_LINK_SECRET: ${PODCAST_DAILY_LINK_SECRET:-}
+      PODCAST_DAILY_ASK_AT: ${PODCAST_DAILY_ASK_AT:-20:00}
+      PODCAST_DAILY_MAKE_AT: ${PODCAST_DAILY_MAKE_AT:-05:30}
 
   stroom-voice:
     image: stroom-voice:0.5.6-gpu4

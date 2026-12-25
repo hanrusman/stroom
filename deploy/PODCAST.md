@@ -112,6 +112,163 @@ als actieve backend kiezen schakelt dit niet aantoonbaar uit. Meet herstarts opn
 nadat andere modellen zijn geïnstalleerd. De koppeling accepteert modellicenties
 niet automatisch.
 
+## Dagpodcast via Gemini TTS
+
+Los van de testpagina hierboven: `services/podcast_daily.py` neemt een script met
+een of twee sprekers op via de Gemini-API, op dezelfde manier als `render_gemini.py`
+van Uitzoeklab (Interactions API, `gemini-3.8-flash-tts`, stukken van hooguit 450
+woorden). Geen GPU, geen VoiceStudio. `services/podcast_script.py` schrijft het
+script uit het materiaal van de dag (zie "Script schrijven" hieronder). De dagkiezer
+en de speler in de app en de cron volgen nog.
+
+Een script is platte tekst met per regel `Naam: tekst`; lege regels en regels met
+`#` tellen niet mee. Hooguit twee sprekers, een beurt hooguit 450 woorden.
+
+| Route | Doet |
+|---|---|
+| `GET /podcast-daily` | Laatste dertig afleveringen, verbruik van vandaag en het dagmaximum |
+| `POST /podcast-daily` | Script in de rij: `{"script": "...", "day": "2026-12-24", "minutes": 30, "title": "...", "voices": {"Mirjam": "nl-nl-techagent-5", "Ruben": "nl-nl-storyteller-2"}}`; alleen `script` is verplicht |
+| `GET /podcast-daily/material` | Wat er nu ligt voor een script, en welke lengte dat draagt |
+| `PUT /podcast-daily/days/{dag}` | Lengtekeuze voor een dag: `{"minutes": 30, "auto_record": true}`; `"minutes": null` haalt de keuze weg |
+| `POST /podcast-daily/days/{dag}/script` | Script laten schrijven; optioneel `{"minutes": 15, "model": "cloud-kimi", "auto_record": false}` |
+| `POST /podcast-daily/{id}/record` | Een script dat op akkoord wachtte, naar de opname |
+| `GET /podcast-daily/{id}` | Eén aflevering, met script en `script_meta` (indeling, bronnen, woorden per onderdeel) |
+| `GET /podcast-daily/{id}/audio` | De MP3 (24 kHz mono, 64 kbit/s: een uur is ongeveer 29 MB) |
+| `POST /podcast-daily/{id}/retry` | Mislukte opname opnieuw; stukken die af waren, komen uit de cache |
+| `DELETE /podcast-daily/{id}` | Aflevering en audio weg |
+
+`GET` en `POST /podcast-daily` werken ook met `x-stroom-internal-token` (cron,
+proef); de rest vraagt een login. Met `day` is er één aflevering per dag: opnieuw
+insturen vervangt het script en de audio. Zonder `day` is het een losse proef.
+
+Kosten en grenzen:
+
+- Audio kost 9 dollar per miljoen audiotokens, 25 tokens per seconde: ongeveer
+  1,4 cent per minuut. Proef van 23 december 2026: 299 woorden, 1:28 audio, 28 s
+  rekentijd, 2 cent.
+- Google telt TTS-verzoeken per dag (Tier 1: 100, nieuwe dag rond 09:00 Nederlandse
+  tijd) en Uitzoeklab gebruikt dezelfde sleutel. Stroom stopt daarom zelf bij
+  `PODCAST_DAILY_MAX_REQUESTS` (standaard 40) per quotumdag; elke poging telt mee.
+- Bij het eigen maximum of Googles daglimiet blijft de aflevering in de rij staan,
+  met een melding, en probeert de worker het elk half uur opnieuw. Stukken die al
+  zijn opgenomen staan in `/data/podcast-daily/cache/<id>/` en worden niet opnieuw
+  betaald; dat geldt ook na een herstart.
+- Per stuk wordt het tempo gecontroleerd (120 tot 235 woorden per minuut). Ligt het
+  daarbuiten, dan volgt één herkansing en blijft de beste opname; de aflevering
+  krijgt dan een melding. Er is geen controle op uitspraak of verkeerde stem.
+- Eén opname tegelijk, hooguit drie in de rij. Er is nog geen opruimregel voor
+  oude afleveringen.
+
+### Script schrijven
+
+De vorm komt van twee FD-podcasts. Geen teasers en geen begroeting: de aflevering
+begint met het eerste verhaal.
+
+| Lengte | Opbouw |
+|---|---|
+| Kwartier | Drie verhalen zoals Dagkoers ze brengt, en één aflevering om zelf te luisteren |
+| Half uur | Dezelfde drie verhalen, dan één vraag die meerdere bronnen verbindt zoals in Toegevoegde Waarde, een kort slotonderwerp en de luistertip |
+| Uur | Daarbovenop een navertelling van de beste lange aflevering van de dag en een stuk voor de vrije tijd |
+
+Een verhaal is een gesprek tussen de presentator, die inleidt en korte vragen stelt,
+en de redacteur, die de stukken heeft gelezen. De drie verhalen zijn niet even lang:
+de redacteursstap geeft elk een belang van 1 tot 5 en het woordbudget volgt dat. In
+de verdieping zijn de twee stemmen gelijkwaardig: ze leggen de bronnen naast elkaar,
+zeggen wie wat beweert en zijn het soms oneens.
+
+De keten, per aangevraagde dag:
+
+1. **Materiaal.** Alle stukken van de laatste 24 uur met een samenvatting of
+   beschrijving (actieve bron, niet gearchiveerd), plus de stukken van de twee dagen
+   ervoor als achtergrond voor de verdieping, plus de dagdigests. Herhalingen ("Best
+   of", "From the Vault") vallen af. Er wordt niet op `quality_score` gesorteerd: de
+   redacteursstap ziet alles.
+2. **Budget.** Doel in woorden = minuten maal het tempo. Dat tempo is de mediaan van
+   de laatste vijf opnames, en 170 woorden per minuut zolang die er niet zijn. Draagt
+   het materiaal de gekozen lengte niet, dan wordt de aflevering korter en vervalt zo
+   nodig de verdieping; dat staat in de melding.
+3. **Redacteur.** Eén modelaanroep met alle titels, de kern van elk stuk en de digests
+   kiest de drie verhalen met hun belang, de vraag voor de verdieping, het
+   slotonderwerp en de luistertip. De code controleert de keuze: een verhaal bestaat
+   uit stukken van vandaag, de verdieping uit minstens drie stukken van minstens twee
+   bronnen. Zonder bruikbaar antwoord volgen de drie stukken met de meeste inhoud.
+4. **Vervolg.** De onderwerpen van de afleveringen van de afgelopen week gaan mee naar
+   de redacteur. Geeft een stuk van vandaag nieuwe informatie over zo'n onderwerp, dan
+   komt er een kort blok "nieuw bij een eerder onderwerp".
+5. **Uitschrijven.** Per blok één aanroep, twee tegelijk. Het model krijgt van elk stuk
+   de samenvatting en uit het transcript het begin plus de zinnen waar getallen in
+   staan. Wijkt de lengte meer dan 20 procent naar beneden of 40 naar boven af, dan
+   volgt één herkansing.
+6. **Getallen.** Het model schrijft getallen in cijfers. Elk getal vanaf 13 wordt
+   teruggezocht in het transcript of de oorspronkelijke tekst; de samenvatting telt
+   alleen als er geen transcript is, want die is door een model gemaakt en zit er soms
+   naast. Wat niet terugkomt, gaat één keer terug naar het model. Wat dan nog niet
+   klopt, staat in `script_meta.notes` en in de melding bij de aflevering.
+7. **Vormcontrole.** Alleen regels van de twee presentatoren blijven; opmaak, links,
+   haakjes en gedachtestreepjes gaan eruit en de getallen worden voluit geschreven.
+
+Daarna gaat de aflevering naar de opname (`queued`), of wacht hij op akkoord
+(`scripted`) als `auto_record` uit staat. De status loopt dus:
+`planned` > `scripting` > (`scripted` >) `queued` > `rendering` > `ready`.
+
+Wat de keten niet doet: namen en citaten nalopen, en beweringen zonder getal. Zet
+`auto_record` uit zolang je de scripts eerst wilt lezen.
+
+Het model kies je bij Beheer onder "Script van de dagpodcast" (`podcast_script` in de
+modelinstellingen, standaard `cloud-kimi`), of per aanvraag met `model`.
+
+Instellingen (root-`.env`; de overlay geeft ze door aan `stroom-api`):
+
+| Variabele | Standaard | Betekenis |
+|---|---|---|
+| `PODCAST_DAILY_ENABLED` | `0` | `1` start de worker en opent `POST` |
+| `GEMINI_API_KEY` | | Komt in de container als `PODCAST_GEMINI_API_KEY`; moet op een betaald project zitten |
+| `PODCAST_DAILY_MAX_REQUESTS` | `40` | Eigen dagmaximum aan TTS-verzoeken |
+| `PODCAST_DAILY_VOICES` | `nl-nl-techagent-5,nl-nl-storyteller-2` | Stemmen voor de eerste en tweede spreker. Alle Nederlandstalige stemmen: `GET /v1beta/voices?languageCode=nl-NL` |
+| `PODCAST_DAILY_STYLES` | leeg | Toonaanwijzing per spreker, gescheiden door een rechte streep; gaat mee als `style` in het verzoek |
+| `PODCAST_DAILY_MODEL` | `gemini-3.8-flash-tts` | TTS-model |
+| `PODCAST_DAILY_MP3_LEVEL` | `0.6` | 0.4 = 96, 0.6 = 64, 0.8 = 40 kbit/s |
+| `PODCAST_DAILY_HOSTS` | `Mirjam,Ruben` | Namen: de eerste presenteert en krijgt de eerste stem, de tweede is de redacteur |
+| `PODCAST_DAILY_HOURS` | `24` | Hoe ver het materiaal teruggaat |
+| `PODCAST_DAILY_SCRIPT_CONCURRENCY` | `2` | Onderdelen die tegelijk geschreven worden |
+
+### Elke dag een aflevering
+
+De dagplanner (`services/podcast_plan.py`) maakt elke dag een aflevering zonder dat iemand de API aanroept.
+
+- **20:00**: een melding via ntfy vraagt welke lengte de aflevering van morgen krijgt, met drie knoppen: kwartier, half uur, uur. Zonder antwoord blijft het een kwartier.
+- **05:30**: de dag gaat naar de scriptworker en daarna naar de opname. Kiezen kan tot dat moment.
+- **Klaar**: een melding met een link naar de audio. Mislukt het, dan staat de fout in de melding.
+
+De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roept ze aan zonder in te loggen; de handtekening is een HMAC over de dag en de keuze, met `STROOM_INTERNAL_TOKEN` als sleutel. Een link werkt alleen voor die ene dag en die ene keuze: kiezen kan tot de dag zelf, luisteren tot twee weken erna. Met `PODCAST_DAILY_LINK_SECRET` krijgen de links een eigen sleutel; die vervangen trekt alle oude links in.
+
+| Variabele | Standaard | |
+|---|---|---|
+| `PODCAST_DAILY_AUTO` | uit | `1` zet de planner aan, bovenop `PODCAST_DAILY_ENABLED` |
+| `PODCAST_DAILY_PUBLIC_URL` | leeg | Adres van de API zoals de telefoon het ziet, bijvoorbeeld `https://stroom.example/api`. Zonder dit komt er geen vraag en geen luisterlink |
+| `PODCAST_DAILY_ASK_AT` | `20:00` | Tijd van de avondvraag |
+| `PODCAST_DAILY_MAKE_AT` | `05:30` | Start van het script; tot zes uur daarna begint de planner nog |
+| `PODCAST_DAILY_DEFAULT_MINUTES` | `15` | Lengte zonder antwoord |
+| `NTFY_ENDPOINT`, `NTFY_TOPIC`, `NTFY_TOKEN` | | Dezelfde als voor de melding van de scorer |
+
+Een dag overslaan: `PUT /podcast-daily/days/<dag>` met `{"minutes": null}` haalt de geplande dag weg, maar de planner zet hem om 05:30 terug. Wil je een tijd geen podcast, zet dan `PODCAST_DAILY_AUTO` uit.
+
+Bij een mislukte aflevering komt er één melding. Probeer je daarna met de hand opnieuw en lukt het, dan komt er geen tweede melding.
+
+Uitrollen:
+
+1. Migraties 033, 034 en 036 vanuit `stroom-src`, in die volgorde:
+   `docker exec -i stroom-db psql -U stroom -d stroom -v ON_ERROR_STOP=1 < schema/migrations/033-podcast-episodes.sql`
+   en hetzelfde voor `034-podcast-script.sql` en `036-podcast-plan.sql`.
+2. Audiomap, net als bij de testpagina: `docker exec --user 0 stroom-api sh -c 'mkdir -p /data/podcast-daily && chown 1000:1000 /data/podcast-daily && chmod 750 /data/podcast-daily'`.
+3. `PODCAST_DAILY_ENABLED=1` in de root-`.env`, daarna vanuit `/opt/stacks/vps-stacks`:
+   `docker compose up -d --no-deps stroom-api`.
+4. Controleer `GET /podcast-daily`: `configured` moet `true` zijn. Schiet daarna een
+   kort script in en luister het resultaat na.
+
+Terugdraaien: `PODCAST_DAILY_ENABLED=0` en `stroom-api` opnieuw aanmaken. Tabellen
+en audio kunnen blijven staan.
+
 ## Terugdraaien
 
 Verwijder de podcast-overlay uit de root-include en hermaak alleen stroom-api.

@@ -114,6 +114,24 @@ async def test_model_still_missing_after_pull_is_unavailable():
         await ds.score_item(client, "Titel", "Samenvatting", None)
 
 
+UNSUPPORTED = ('{"error":"\'nimble:9b-q4_K_M\' was downloaded in a format that is no longer supported. '
+               'To re-download, run \'ollama pull nimble:9b-q4_K_M\'"}')
+
+
+async def test_unsupported_model_format_is_pulled_then_retried():
+    # Na een upgrade van Ollama (december 2026): het model staat er, maar laadt niet meer.
+    client, calls = _client([(400, UNSUPPORTED), (200, {"status": "success"}), (200, {"answers": _answers()})])
+    score, _ = await ds.score_item(client, "Titel", "Samenvatting", None)
+    assert score == 8
+    assert calls == ["/v1/systemone", "/api/pull", "/v1/systemone"]
+
+
+async def test_model_still_unsupported_after_pull_is_an_outage_not_an_item_error():
+    client, _ = _client([(400, UNSUPPORTED), (200, {"status": "success"}), (400, UNSUPPORTED)])
+    with pytest.raises(ds.DecisionUnavailable, match="no longer supported"):
+        await ds.score_item(client, "Titel", "Samenvatting", None)
+
+
 async def test_malformed_answer_is_item_error():
     client, _ = _client([(200, {"answers": {"clickbait": {"noul": 0.1}}})])
     with pytest.raises(ds.DecisionItemError):

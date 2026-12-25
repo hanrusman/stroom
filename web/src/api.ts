@@ -596,6 +596,7 @@ export interface ModelDefaults {
   digest_weekly: DigestModel;
   ask: DigestModel;
   score: DigestModel;
+  podcast_script: DigestModel;
 }
 
 export interface AskAnswer {
@@ -978,6 +979,61 @@ export async function rebuildDecisionProfile(): Promise<{ profile: DecisionProfi
 
 export async function fetchDecisionScoreStatus(): Promise<DecisionScoreStatus> {
   const r = await apiFetch('/api/admin/decision-score/status');
+  return r.json();
+}
+
+// --- Schaduwmeting: een tweede model scoort mee naast nimble ---
+
+export interface ShadowInterval { lo: number; hi: number; diff_lo?: number; diff_hi?: number }
+
+export interface ShadowScorerResult {
+  auc: number | null;
+  auc_within_kind: number | null;
+  ci?: ShadowInterval | null;
+  ci_within_kind?: ShadowInterval | null;
+}
+
+export interface ShadowSignal {
+  positives: number;
+  negatives: number;
+  by_scorer: Record<string, ShadowScorerResult>;
+}
+
+export interface ShadowReport {
+  days: number;
+  settle_days: number;
+  baseline: string;
+  items: number;
+  complete: number;
+  scorers: string[];
+  coverage: Record<string, number>;
+  min_positives: number;
+  enough: boolean;
+  signals: Record<string, ShadowSignal>;
+  manual: { n: number; by_scorer: Record<string, number | null> };
+  agreement: Record<string, number | null>;
+  kinds: Record<string, { items: number; positives: number; by_scorer: Record<string, number | null> }>;
+}
+
+export interface ShadowStatus {
+  enabled: boolean;
+  model: string;
+  variants: string[];
+  interval_sec: number;
+  max_age_days: number;
+  counts: { variant: string; scored: number; errors: number; first_at: string | null; last_at: string | null; mean_fraction: number | null }[];
+  last_run_at: string | null;
+  last_result: { error?: string | null } | null;
+  outage_since: string | null;
+}
+
+export async function fetchShadowStatus(): Promise<ShadowStatus> {
+  const r = await apiFetch('/api/admin/score-shadow/status');
+  return r.json();
+}
+
+export async function fetchShadowReport(days = 28): Promise<ShadowReport> {
+  const r = await apiFetch(`/api/admin/score-shadow/report?days=${days}`);
   return r.json();
 }
 

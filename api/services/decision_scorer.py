@@ -168,8 +168,16 @@ def _get_client() -> httpx.AsyncClient:
     return _client
 
 
+def _model_unloadable(status: int, text: str) -> bool:
+    """Het model staat er wel, maar deze Ollama-versie kan het niet laden. Na een
+    upgrade van de image meldt Ollama: "was downloaded in a format that is no
+    longer supported. To re-download, run 'ollama pull ...'". Dat treft elk item,
+    dus het is een storing en geen fout van het item."""
+    return status == 400 and ("no longer supported" in text or "re-download" in text)
+
+
 async def _pull_model(client: httpx.AsyncClient) -> None:
-    print(f"[decision] model {DECISION_MODEL} ontbreekt — pull", flush=True)
+    print(f"[decision] model {DECISION_MODEL} ontbreekt of is onbruikbaar — pull", flush=True)
     try:
         r = await client.post(f"{DECISION_URL}/api/pull",
                               json={"model": DECISION_MODEL, "stream": False},
@@ -204,9 +212,9 @@ async def score_item(client: httpx.AsyncClient, title: Optional[str], summary: s
                 raise DecisionItemError(f"onleesbaar antwoord: {e!r}: {r.text[:200]}") from e
             detail["latency_sec"] = round(time.monotonic() - t0, 2)
             return score, detail
-        if r.status_code == 404 and "not found" in r.text:
+        if (r.status_code == 404 and "not found" in r.text) or _model_unloadable(r.status_code, r.text):
             if pulled:
-                raise DecisionUnavailable(f"model {DECISION_MODEL} ook na pull niet gevonden")
+                raise DecisionUnavailable(f"model {DECISION_MODEL} ook na pull niet bruikbaar: {r.text[:200]}")
             await _pull_model(client)
             pulled = True
             continue
