@@ -1,9 +1,9 @@
 import shutil
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text as sql
@@ -11,6 +11,7 @@ from sqlalchemy import text as sql
 from core.db import get_async_session
 from pipeline.digest_model_map import RetiredModelError, resolve_model
 from services import podcast_daily as pd
+from services import podcast_plan as planner
 from services import podcast_script as ps
 
 router = APIRouter(prefix="/podcast-daily", tags=["Dagpodcast"])
@@ -132,6 +133,38 @@ async def write(day: date, body: Optional[ScriptRequest] = None, session=Depends
         """), {**params, "tts": pd.model_name()})).mappings().one()
     await session.commit()
     return pd.public_job(row)
+
+
+@router.post("/link/{day}/length/{minutes}")
+async def choose_link(day: date, minutes: int, request: Request, background: BackgroundTasks,
+                      sig: str = "", session=Depends(get_async_session)):
+    """De knop uit de avondvraag. Geen login: de handtekening in de link is het bewijs."""
+    if minutes not in planner.LENGTHS or not planner.valid(day, minutes, sig):
+        raise HTTPException(403, "Deze link klopt niet.")
+    today = planner.now().date()
+    if not today <= day <= today + timedelta(days=2):
+        raise HTTPException(410, "Deze link is verlopen.")
+    if await planner.choose(session, day, minutes) is None:
+        raise HTTPException(409, "Te laat: de aflevering van deze dag wordt al gemaakt.")
+    client = getattr(request.app.state, "http_client", None)
+    if client is not None:
+        background.add_task(planner.notify, client, "Dagpodcast: lengte gekozen",
+                            f"{ps.spoken_date(day).capitalize()} wordt het {planner.SPOKEN[minutes]}.", priority=2)
+    return {"day": day.isoformat(), "minutes": minutes}
+
+
+@router.get("/link/{day}/audio.mp3")
+async def listen_link(day: date, sig: str = "", session=Depends(get_async_session)):
+    """De link uit de melding 'staat klaar': de audio van die dag, zonder login."""
+    if not planner.valid(day, "audio", sig):
+        raise HTTPException(403, "Deze link klopt niet.")
+    job_id = (await session.execute(sql("SELECT id FROM podcast_episodes WHERE day=:day AND status='ready'"),
+                                    {"day": day})).scalar()
+    path = pd.audio_path(job_id) if job_id else None
+    if not path or not path.is_file():
+        raise HTTPException(404, "Audio is nog niet beschikbaar.")
+    return FileResponse(path, media_type="audio/mpeg", filename=f"stroom-dagpodcast-{day.isoformat()}.mp3",
+                        content_disposition_type="inline", headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/{job_id}")

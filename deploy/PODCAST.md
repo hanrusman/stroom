@@ -232,11 +232,34 @@ Instellingen (root-`.env`; de overlay geeft ze door aan `stroom-api`):
 | `PODCAST_DAILY_HOURS` | `24` | Hoe ver het materiaal teruggaat |
 | `PODCAST_DAILY_SCRIPT_CONCURRENCY` | `2` | Onderdelen die tegelijk geschreven worden |
 
+### Elke dag een aflevering
+
+De dagplanner (`services/podcast_plan.py`) maakt elke dag een aflevering zonder dat iemand de API aanroept.
+
+- **20:00**: een melding via ntfy vraagt welke lengte de aflevering van morgen krijgt, met drie knoppen: kwartier, half uur, uur. Zonder antwoord blijft het een kwartier.
+- **05:30**: de dag gaat naar de scriptworker en daarna naar de opname. Kiezen kan tot dat moment.
+- **Klaar**: een melding met een link naar de audio. Mislukt het, dan staat de fout in de melding.
+
+De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roept ze aan zonder in te loggen; de handtekening is een HMAC over de dag en de keuze, met `STROOM_INTERNAL_TOKEN` als sleutel. Een link werkt alleen voor die ene dag en die ene keuze.
+
+| Variabele | Standaard | |
+|---|---|---|
+| `PODCAST_DAILY_AUTO` | uit | `1` zet de planner aan, bovenop `PODCAST_DAILY_ENABLED` |
+| `PODCAST_DAILY_PUBLIC_URL` | leeg | Adres van de API zoals de telefoon het ziet, bijvoorbeeld `https://stroom.example/api`. Zonder dit komt er geen vraag en geen luisterlink |
+| `PODCAST_DAILY_ASK_AT` | `20:00` | Tijd van de avondvraag |
+| `PODCAST_DAILY_MAKE_AT` | `05:30` | Start van het script; tot zes uur daarna begint de planner nog |
+| `PODCAST_DAILY_DEFAULT_MINUTES` | `15` | Lengte zonder antwoord |
+| `NTFY_ENDPOINT`, `NTFY_TOPIC`, `NTFY_TOKEN` | | Dezelfde als voor de melding van de scorer |
+
+Een dag overslaan: `PUT /podcast-daily/days/<dag>` met `{"minutes": null}` haalt de geplande dag weg, maar de planner zet hem om 05:30 terug. Wil je een tijd geen podcast, zet dan `PODCAST_DAILY_AUTO` uit.
+
+Bij een mislukte aflevering komt er één melding. Probeer je daarna met de hand opnieuw en lukt het, dan komt er geen tweede melding.
+
 Uitrollen:
 
-1. Migraties 033 en 034 vanuit `stroom-src`, in die volgorde:
+1. Migraties 033, 034 en 036 vanuit `stroom-src`, in die volgorde:
    `docker exec -i stroom-db psql -U stroom -d stroom -v ON_ERROR_STOP=1 < schema/migrations/033-podcast-episodes.sql`
-   en hetzelfde voor `034-podcast-script.sql`.
+   en hetzelfde voor `034-podcast-script.sql` en `036-podcast-plan.sql`.
 2. Audiomap, net als bij de testpagina: `docker exec --user 0 stroom-api sh -c 'mkdir -p /data/podcast-daily && chown 1000:1000 /data/podcast-daily && chmod 750 /data/podcast-daily'`.
 3. `PODCAST_DAILY_ENABLED=1` in de root-`.env`, daarna vanuit `/opt/stacks/vps-stacks`:
    `docker compose up -d --no-deps stroom-api`.

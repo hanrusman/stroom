@@ -46,6 +46,7 @@ from routers import research as research_router
 from services import tips_service
 from services import podcast_converter
 from services import podcast_daily
+from services import podcast_plan
 from services import podcast_script
 from services import topic_lenses
 from routers import podcast_tests as podcast_tests_router
@@ -433,6 +434,11 @@ async def lifespan(app: FastAPI):
         worker_tasks.append(asyncio.create_task(podcast_daily.worker(async_session_maker)))
         worker_tasks.append(asyncio.create_task(
             podcast_script.worker(async_session_maker, LLMService(app.state.llm_client))))
+    if podcast_plan.enabled():
+        worker_tasks.append(asyncio.create_task(
+            podcast_plan.worker(async_session_maker, app.state.http_client)))
+        print(f"[lifespan] dagplanner podcast aan: vraag om {podcast_plan.ask_at():%H:%M}, "
+              f"maken om {podcast_plan.make_at():%H:%M}", flush=True)
 
     # Dossiers die midden in een stap zaten (herstart) verder laten lopen.
     try:
@@ -551,6 +557,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         # 2. Path whitelist (public + auth endpoints + internal callbacks)
         if path in _PUBLIC_PATHS or path.startswith("/static"):
+            return await call_next(request)
+
+        # 2b. Ondertekende links van de dagpodcast (knoppen in de ntfy-melding):
+        # geen login, de route controleert zelf de handtekening.
+        if path.startswith("/podcast-daily/link/"):
             return await call_next(request)
 
         # 3. Internal-token paths (transcribe-agent callback, cron) — accept token
