@@ -118,10 +118,18 @@ def window_hours():
         return 24
 
 
+PLAIN_MAX_CHARS = 40_000
+
+
 def plain(text):
-    """Markdown en HTML eruit: het model krijgt leestekst, geen opmaak of links."""
-    text = re.sub(r"<[^>]+>", " ", text or "")
-    text = re.sub(r"\[([^\]]+)\]\((?:[^)]+)\)", r"\1", text)
+    """Markdown en HTML eruit: het model krijgt leestekst, geen opmaak of links.
+
+    De tekst komt uit feeds van anderen. Daarom eerst afkappen en patronen met
+    een bovengrens: een beschrijving vol losse haken kost anders kwadratisch
+    veel tijd, en dit draait in de event loop."""
+    text = (text or "")[:PLAIN_MAX_CHARS]
+    text = re.sub(r"<[^<>]{1,2000}>", " ", text)
+    text = re.sub(r"\[([^\[\]]{1,500})\]\([^()]{1,2000}\)", r"\1", text)
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"^[#>\-*\s]+", "", text, flags=re.M)
     return re.sub(r"[ \t]+", " ", text.replace("**", "").replace("__", "")).strip()
