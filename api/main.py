@@ -14,6 +14,7 @@ from models.base import (
 from sqlalchemy import text as sa_text
 from services.llm_service import LLMService
 from services import decision_scorer, search_index
+from services import score_shadow
 from services.score_guards import auto_score_guard as _auto_score_guard
 import asyncio
 import hmac
@@ -39,6 +40,7 @@ from routers import ask as ask_router
 from routers import inbox as inbox_router
 from routers import transcripts as transcripts_router
 from routers import decision as decision_router
+from routers import score_shadow as score_shadow_router
 from routers import tips as tips_router
 from routers import research as research_router
 from services import tips_service
@@ -418,6 +420,11 @@ async def lifespan(app: FastAPI):
               f"{decision_scorer.DECISION_URL}, elke {decision_scorer.INTERVAL_SEC:.0f}s",
               flush=True)
 
+    if score_shadow.ENABLED:
+        worker_tasks.append(asyncio.create_task(score_shadow.worker(async_session_maker)))
+        print(f"[lifespan] schaduwmeting aan: {score_shadow.SHADOW_MODEL} via "
+              f"{score_shadow.SHADOW_URL}, elke {score_shadow.INTERVAL_SEC:.0f}s", flush=True)
+
     if podcast_converter.enabled():
         worker_tasks.append(asyncio.create_task(podcast_converter.worker(async_session_maker)))
     if podcast_daily.enabled():
@@ -510,6 +517,9 @@ _INTERNAL_TOKEN_PATH_SUFFIXES = (
     "/admin/decision-score/status",
     "/admin/decision-profile",
     "/admin/decision-profile/rebuild",
+    "/admin/score-shadow/run",
+    "/admin/score-shadow/status",
+    "/admin/score-shadow/report",
     # Dagpodcast: overzicht en inschieten (cron, proef) zonder login.
     "/podcast-daily",
 )
@@ -596,6 +606,7 @@ app.include_router(ask_router.router)
 app.include_router(inbox_router.router)
 app.include_router(transcripts_router.router)
 app.include_router(decision_router.router)
+app.include_router(score_shadow_router.router)
 app.include_router(tips_router.router)
 app.include_router(research_router.router)
 app.include_router(podcast_tests_router.router)

@@ -20,6 +20,7 @@ import {
 import { ModelSelect } from './ModelSelect';
 import { useSettings } from './settings';
 import { DecisionProfilePanel } from './DecisionProfilePanel';
+import { ShadowScorePanel } from './ShadowScorePanel';
 
 const ModelDefaultsPanel = () => {
   const { settings, models, save } = useSettings();
@@ -1243,6 +1244,8 @@ export const AdminPage = ({ onBack }: { onBack: () => void }) => {
       <TopicsPanel />
 
       <DecisionProfilePanel />
+
+      <ShadowScorePanel />
 
       <QualityScorerAdmin />
 
