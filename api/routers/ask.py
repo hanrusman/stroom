@@ -113,6 +113,7 @@ async def ask_item(item_id: str,
     user_prompt = "\n".join(user_prompt_parts)
 
     try:
+        # Geen denkstand: Nederlands proza, dus de host-standaard.
         answer = await _llm(request).call_llm(
             model_alias,
             [{"role": "system", "content": system}, {"role": "user", "content": user_prompt}],

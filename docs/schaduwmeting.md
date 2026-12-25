@@ -2,7 +2,7 @@
 
 Nimble bepaalt de score die je in Stroom ziet. Sinds de schaduwmeting scoort een tweede model dezelfde stukken, zonder dat de app er iets van merkt. Na een paar weken laat het overzicht in de beheerpagina zien wie beter voorspelt wat Han waardeert.
 
-Code: `api/services/score_shadow.py`, routes in `api/routers/score_shadow.py`, tabel uit `schema/migrations/034-score-shadow.sql`, paneel in `web/src/ShadowScorePanel.tsx`.
+Code: `api/services/score_shadow.py`, routes in `api/routers/score_shadow.py`, tabel uit `schema/migrations/035-score-shadow.sql`, paneel in `web/src/ShadowScorePanel.tsx`.
 
 ## Waarom
 
@@ -58,7 +58,7 @@ Met sessie of met `X-Stroom-Internal-Token`.
 
 ## Uitrollen op Strongbad
 
-1. Migratie 034 draaien op `stroom-db`.
+1. Migratie 035 draaien op `stroom-db`.
 2. In `vps-stacks/stroom/docker-compose.yml` bij `stroom-api` toevoegen: `SHADOW_SCORER_URL: http://10.100.0.1:8080/v1`.
 3. `stroom-api` opnieuw aanmaken vanuit het project `vps-stacks` (een herstart leest de nieuwe omgeving niet).
 4. De nieuwe `dist` van de webapp neerzetten voor het paneel.

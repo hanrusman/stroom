@@ -42,7 +42,7 @@ async def db(monkeypatch, tmp_path):
     conn = await asyncpg.connect(urlunsplit(urlsplit(url)._replace(scheme="postgresql")))
     await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE; CREATE SCHEMA {SCHEMA}; SET search_path TO {SCHEMA};")
     await conn.execute(TABLES)
-    for migration in ("032-podcast-episodes.sql", "033-podcast-script.sql"):
+    for migration in ("033-podcast-episodes.sql", "034-podcast-script.sql"):
         await conn.execute((Path(__file__).resolve().parents[2] / "schema/migrations" / migration).read_text())
     await conn.close()
     engine = create_async_engine(url, connect_args={"server_settings": {"search_path": SCHEMA}})

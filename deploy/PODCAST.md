@@ -234,9 +234,9 @@ Instellingen (root-`.env`; de overlay geeft ze door aan `stroom-api`):
 
 Uitrollen:
 
-1. Migraties 032 en 033 vanuit `stroom-src`, in die volgorde:
-   `docker exec -i stroom-db psql -U stroom -d stroom -v ON_ERROR_STOP=1 < schema/migrations/032-podcast-episodes.sql`
-   en hetzelfde voor `033-podcast-script.sql`.
+1. Migraties 033 en 034 vanuit `stroom-src`, in die volgorde:
+   `docker exec -i stroom-db psql -U stroom -d stroom -v ON_ERROR_STOP=1 < schema/migrations/033-podcast-episodes.sql`
+   en hetzelfde voor `034-podcast-script.sql`.
 2. Audiomap, net als bij de testpagina: `docker exec --user 0 stroom-api sh -c 'mkdir -p /data/podcast-daily && chown 1000:1000 /data/podcast-daily && chmod 750 /data/podcast-daily'`.
 3. `PODCAST_DAILY_ENABLED=1` in de root-`.env`, daarna vanuit `/opt/stacks/vps-stacks`:
    `docker compose up -d --no-deps stroom-api`.

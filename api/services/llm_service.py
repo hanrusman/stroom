@@ -6,6 +6,7 @@ from typing import List, Dict
 from sqlmodel import select, delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 from core.config import settings
+from pipeline.model_catalog import is_local_alias
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -46,9 +47,16 @@ class LLMService:
         timeout: float = 180.0,
         max_tokens: int | None = None,
         meta: dict | None = None,
+        reasoning_effort: str | None = None,
     ):
         """meta (optioneel): wordt gevuld met finish_reason en usage, zodat een
-        caller afgekapte antwoorden (finish_reason 'length') kan herkennen."""
+        caller afgekapte antwoorden (finish_reason 'length') kan herkennen.
+
+        reasoning_effort (optioneel): denkstand voor het lokale model ('none',
+        'low', 'high' of 'xhigh'). None = niets meesturen, dan geldt de standaard
+        van de host ('high'). Bij een cloud-model gaat hij nooit mee: sommige
+        weigeren een stand met een 400 en dan valt LiteLLM stil terug op een
+        ander model."""
         payload = {
             "model": model,
             "messages": messages,
@@ -58,6 +66,8 @@ class LLMService:
             payload["max_tokens"] = max_tokens
         if response_format == "json_object":
             payload["response_format"] = {"type": "json_object"}
+        if reasoning_effort is not None and is_local_alias(model):
+            payload["reasoning_effort"] = reasoning_effort
 
         response = await self.http_client.post(
             settings.LITELLM_URL,
@@ -80,7 +90,7 @@ class LLMService:
         msg = choice["message"]
         content = msg.get("content") or ""
         if not content:
-            # Reasoning models (Kimi K2.5, Qwen3) verbruiken soms alle tokens aan
+            # Reasoning models (Kimi, Qwen) verbruiken soms alle tokens aan
             # <think>-traces en leveren geen content. Val terug op reasoning_content.
             content = msg.get("reasoning_content") or msg.get("reasoning") or ""
         if not content:
@@ -174,6 +184,7 @@ class LLMService:
             {"role": "user", "content": f"Transcript: {item.transcript}"},
         ]
 
+        # Geen denkstand: Nederlands proza, dus de host-standaard.
         raw_content = await self.call_llm(
             "stroom-bulk", prompt, temperature=0.3, response_format="json_object"
         )

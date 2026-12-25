@@ -1,6 +1,6 @@
 -- Dagpodcast, scriptketen: het script wordt uit het materiaal van de dag geschreven.
 -- 'scripting' = aangevraagd of bezig; 'scripted' = script klaar, wacht op akkoord
--- (alleen als auto_record uit staat); daarna 'queued' zoals in 032.
+-- (alleen als auto_record uit staat); daarna 'queued' zoals in 033.
 ALTER TABLE podcast_episodes ADD COLUMN IF NOT EXISTS script_model text;
 ALTER TABLE podcast_episodes ADD COLUMN IF NOT EXISTS script_meta jsonb;
 ALTER TABLE podcast_episodes ADD COLUMN IF NOT EXISTS auto_record boolean NOT NULL DEFAULT true;

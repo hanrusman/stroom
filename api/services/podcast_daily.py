@@ -509,7 +509,7 @@ async def worker(session_maker):
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("Dagpodcast-worker faalde; controleer migratie 032 en de mediamap")
+                log.exception("Dagpodcast-worker faalde; controleer migratie 033 en de mediamap")
                 worked = False
             await asyncio.sleep(2 if worked else 30)
 

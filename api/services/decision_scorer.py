@@ -276,6 +276,7 @@ async def build_profile(session, llm) -> dict:
         "the topics, angles and kinds of content this reader values, and what they are likely "
         "NOT interested in. Plain prose, no lists, no preamble.\n\n" + "\n".join(lines)
     )
+    # Geen denkstand: lopende tekst, dus de host-standaard als dit lokaal draait.
     text = (await llm.call_llm(model=resolve_model(PROFILE_MODEL),
                                messages=[{"role": "user", "content": prompt}],
                                temperature=0.2, timeout=180)).strip()

@@ -50,7 +50,7 @@ async def db(monkeypatch):
     conn = await asyncpg.connect(urlunsplit(urlsplit(url)._replace(scheme="postgresql")))
     await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE; CREATE SCHEMA {SCHEMA}; SET search_path TO {SCHEMA};")
     await conn.execute(_DDL)
-    await conn.execute((Path(__file__).resolve().parents[2] / "schema/migrations/034-score-shadow.sql").read_text())
+    await conn.execute((Path(__file__).resolve().parents[2] / "schema/migrations/035-score-shadow.sql").read_text())
     await conn.execute("INSERT INTO sources (id, name) VALUES ($1, 'FD Dagkoers')", SOURCE)
     await conn.close()
     engine = create_async_engine(url, connect_args={"server_settings": {"search_path": SCHEMA}})

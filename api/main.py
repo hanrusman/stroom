@@ -47,9 +47,11 @@ from services import tips_service
 from services import podcast_converter
 from services import podcast_daily
 from services import podcast_script
+from services import topic_lenses
 from routers import podcast_tests as podcast_tests_router
 from routers import podcast_daily as podcast_daily_router
 from routers import reading_queue as reading_queue_router
+from routers import for_you as for_you_router
 
 
 # --- Queue tunables ---
@@ -612,6 +614,7 @@ app.include_router(research_router.router)
 app.include_router(podcast_tests_router.router)
 app.include_router(podcast_daily_router.router)
 app.include_router(reading_queue_router.router)
+app.include_router(for_you_router.router)
 
 
 # --- Auth routes ---
@@ -1655,9 +1658,14 @@ async def add_item_topic(item_id: str, body: AddItemTopicRequest,
         raise HTTPException(status_code=404, detail=f"Topic '{body.topic_slug}' not found")
     topic_id = topic_row[0]
 
-    # Add to topic (ignore if already exists)
+    # Met de hand = 'manual': een lens-verversing haalt hem dan niet weg.
+    # Een eerdere handmatige verwijdering geldt niet meer.
     await session.exec(sa_text(
-        "INSERT INTO item_topics (item_id, topic_id) VALUES (CAST(:iid AS uuid), :tid) ON CONFLICT DO NOTHING"
+        "INSERT INTO item_topics (item_id, topic_id, origin) VALUES (CAST(:iid AS uuid), :tid, 'manual') "
+        "ON CONFLICT (item_id, topic_id) DO UPDATE SET origin = 'manual'"
+    ).bindparams(iid=item_id, tid=topic_id))
+    await session.exec(sa_text(
+        "DELETE FROM item_topic_exclusions WHERE item_id = CAST(:iid AS uuid) AND topic_id = :tid"
     ).bindparams(iid=item_id, tid=topic_id))
     await session.commit()
 
@@ -1682,9 +1690,13 @@ async def remove_item_topic(item_id: str, topic_slug: str,
         raise HTTPException(status_code=404, detail=f"Topic '{topic_slug}' not found")
     topic_id = topic_row[0]
 
-    # Remove from topic
+    # Remove from topic, en onthoud dat: anders zet een lens hem er weer in.
     await session.exec(sa_text(
         "DELETE FROM item_topics WHERE item_id = CAST(:iid AS uuid) AND topic_id = :tid"
+    ).bindparams(iid=item_id, tid=topic_id))
+    await session.exec(sa_text(
+        "INSERT INTO item_topic_exclusions (item_id, topic_id) VALUES (CAST(:iid AS uuid), :tid) "
+        "ON CONFLICT DO NOTHING"
     ).bindparams(iid=item_id, tid=topic_id))
     await session.commit()
 
@@ -2029,9 +2041,11 @@ _ARTICLE_SUMMARY_SYSTEM = (
 # Minimaal aantal chars in de geëxtraheerde body voordat lesson-distill draait.
 # Beschermt tegen oppervlakkige/verzonnen lessen op een RSS-teaser i.p.v. full-text.
 ARTICLE_MIN_BODY_FOR_LESSONS = int(os.environ.get('ARTICLE_MIN_BODY_FOR_LESSONS', 800))
-# De host-Qwen (stroom-bulk) wordt gedeeld met andere huurders; direct na de
-# :01-cron zijn de slots vol en wachtte distill >180s (de call_llm-default) —
-# ~7% van de artikelen kreeg zo nooit lessen. Los duurt de call ~20-25s.
+# Van de lokale Qwen (stroom-bulk) krijgen Stroom, okavango en samenvat-agent
+# samen 2 verzoeken tegelijk; een derde wacht. Direct na de :01-cron wachtte
+# distill zo >180s (de call_llm-default) en kreeg ~7% van de artikelen nooit
+# lessen. Los duurde de call ~20-25s op Qwen3.8; op Qwen4, dat standaard langer
+# nadenkt, is dat nog niet gemeten.
 DISTILL_TIMEOUT_SEC = float(os.environ.get('DISTILL_TIMEOUT_SEC', 420))
 
 
@@ -2085,6 +2099,9 @@ async def _summarize_with_retry(llm_service, model: str, messages: list, *,
     Transient = HTTP 429 / 5xx (incl. de 502 die `call_llm` gooit bij lege
     content) en netwerk-/timeout-fouten. Niet-transiente 4xx (bv. 400 bad
     request) bubbelen direct, want die lossen niet op met opnieuw proberen.
+
+    Stuurt geen denkstand mee: samenvattingen zijn Nederlands proza, dus die
+    draaien op de standaard van de host.
     """
     last_exc: Exception | None = None
     for attempt in range(1, attempts + 1):
@@ -2257,6 +2274,7 @@ async def _distill_lessons_for_item(item_id: str, summary: str, article_body: st
         "- body: 1-3 zinnen, concreet en bruikbaar\n"
         "Maximaal 5 lessen. Liever 0 dan oppervlakkig."
     )
+    # Geen denkstand: JSON, maar de lessen zelf zijn Nederlands proza.
     raw = await llm_service.call_llm(
         "stroom-bulk",
         [{"role": "system", "content": system},
@@ -3124,6 +3142,12 @@ async def admin_cron_nightly(light: bool = Query(False),
         # light-pas. Achtergrondtaak met eigen lock; telt niet mee in de 1800s-watchdog.
         tips_started = tips_service.spawn_tips_job(async_session_maker, LLMService(app.state.llm_client))
 
+        # Lenzen ook in de light-pas: goedkoop (één query-embedding per lens) en
+        # zo staan nieuwe items binnen het uur op inhoud in hun topic. Vóór de
+        # digests, zodat die de verse lens-treffers meenemen.
+        await session.commit()  # refresh_all rolt per mislukte lens terug
+        lenses = await topic_lenses.refresh_all(session, app.state.http_client)
+
         if light:
             # Daytime-pas: GEEN transcriptie (GPU/lokaal) en GEEN digests — nachtwerk.
             podcasts_queued = videos_queued = digests_started = weekly_started = 0
@@ -3159,6 +3183,8 @@ async def admin_cron_nightly(light: bool = Query(False),
             "digests_started": digests_started,
             "weekly_started": weekly_started,
             "tips_started": tips_started,
+            "lenses_refreshed": lenses["refreshed"],
+            "lenses_failed": lenses["failed"],
         }
 
     try:
