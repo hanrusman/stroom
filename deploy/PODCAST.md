@@ -130,7 +130,9 @@ Een script is platte tekst met per regel `Naam: tekst`; lege regels en regels me
 | `POST /podcast-daily` | Script in de rij: `{"script": "...", "day": "2026-12-24", "minutes": 30, "title": "...", "voices": {"Mirjam": "nl-nl-techagent-5", "Ruben": "nl-nl-storyteller-2"}}`; alleen `script` is verplicht |
 | `GET /podcast-daily/material` | Wat er nu ligt voor een script, en welke lengte dat draagt |
 | `GET /podcast-daily/feed` | Het adres van de podcastfeed, om in een podcastapp te plakken |
-| `GET`, `PUT /podcast-daily/listener` | Bronnen die nooit naverteld worden: `{"always": ["Naam\|podcast"], "often": ["Naam"]}`; het antwoord noemt onder `unmatched` regels zonder actieve bron |
+| `GET`, `PUT /podcast-daily/listener` | Bronnen die nooit naverteld worden: `{"always": ["Naam\|podcast"], "often": ["Naam"], "seldom": ["Naam"]}`; `seldom` valt niet af maar krijgt voorrang; het antwoord noemt onder `unmatched` regels zonder actieve bron |
+| `GET`, `PUT /podcast-daily/editor` | De redacteur die de luisteraar kent: `{"enabled": true, "profile": "...", "news": ["Naam\|rss"]}`. Uit of zonder profiel kiest de oude redacteur |
+| `GET /podcast-daily/preview?minutes=15` | Wat de redacteur nu zou kiezen, zonder script of opname; kost één modelaanroep |
 | `PUT /podcast-daily/days/{dag}` | Lengtekeuze voor een dag: `{"minutes": 30, "auto_record": true}`; `"minutes": null` haalt de keuze weg |
 | `POST /podcast-daily/days/{dag}/script` | Script laten schrijven; optioneel `{"minutes": 15, "model": "cloud-kimi", "auto_record": false}` |
 | `POST /podcast-daily/{id}/record` | Een script dat op akkoord wachtte, naar de opname |
@@ -200,7 +202,7 @@ De keten, per aangevraagde dag:
    slotonderwerp en de luistertip. De code controleert de keuze: een verhaal bestaat
    uit stukken van vandaag, de verdieping uit minstens drie stukken van minstens twee
    bronnen. Zonder bruikbaar antwoord volgen de drie stukken met de meeste inhoud.
-4. **Vervolg.** De onderwerpen van de afleveringen van de afgelopen week gaan mee naar
+4. **Vervolg.** De onderwerpen van de afleveringen van de afgelopen twee weken gaan mee naar
    de redacteur. Geeft een stuk van vandaag nieuwe informatie over zo'n onderwerp, dan
    komt er een kort blok "nieuw bij een eerder onderwerp".
 5. **Uitschrijven.** Per blok één aanroep, twee tegelijk. Het model krijgt van elk stuk
@@ -224,6 +226,27 @@ Wat de keten niet doet: namen en citaten nalopen, en beweringen zonder getal. Ze
 
 Het model kies je bij Beheer onder "Script van de dagpodcast" (`podcast_script` in de
 modelinstellingen, standaard `cloud-kimi`), of per aanvraag met `model`.
+
+#### De redacteur die de luisteraar kent
+
+`services/podcast_editor.py`, aan met de instelling hierboven. Hij vervangt stap 3:
+
+- De code geeft elk stuk een voorrang van 1 tot 10: de score (anders het gemiddelde van
+  de bron over dertig dagen, anders 6), gecorrigeerd voor het gemiddelde van de vorm,
+  0,4 per punt brongewicht boven of onder de 5, 1 erbij voor een reeks uit `seldom`, 2
+  erbij voor een bewaard stuk, 2 eraf bij alleen een beschrijving en 1 eraf voor een
+  fragment onder de vier minuten.
+- Het model krijgt het profiel en de lijst op voorrang, bundelt en schrapt, en wijst los
+  daarvan het nieuws van de dag aan op gevolgen.
+- De code kiest: twee verhalen uit eigen bronnen en één nieuwsverhaal, elk van een andere
+  bron. Een tweede verhaal uit dezelfde hoek moet een punt hoger staan. Ontbreekt nieuws,
+  dan komt er een derde eigen verhaal. De tip en de lange navertelling komen uit wat
+  overblijft.
+- Sluit een aflevering uit een reeks die de luisteraar zelf volgt aan op een verhaal, dan
+  verwijst het script er in één zin naar.
+- Wat er gepasseerd en geschrapt is, staat in `script_meta.report`.
+
+Bij beide redacteurs komt een behandeld stuk twee weken niet terug.
 
 Instellingen (root-`.env`; de overlay geeft ze door aan `stroom-api`):
 

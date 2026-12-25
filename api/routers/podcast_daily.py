@@ -12,10 +12,12 @@ from sqlalchemy import text as sql
 from core.db import get_async_session
 from pipeline.digest_model_map import RetiredModelError, resolve_model
 from services import podcast_daily as pd
+from services import podcast_editor as editing
 from services import podcast_feed as feed
 from services import podcast_listener as listening
 from services import podcast_plan as planner
 from services import podcast_script as ps
+from services.llm_service import LLMService
 
 router = APIRouter(prefix="/podcast-daily", tags=["Dagpodcast"])
 
@@ -49,9 +51,16 @@ SourceLine = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 
 
 class ListenerRequest(BaseModel):
-    """Bronnen die nooit naverteld worden: "Naam" of "Naam|podcast"."""
+    """Bronnen als "Naam" of "Naam|podcast": altijd en vaak worden nooit naverteld, zelden krijgt voorrang."""
     always: List[SourceLine] = Field(default_factory=list, max_length=100)
     often: List[SourceLine] = Field(default_factory=list, max_length=100)
+    seldom: List[SourceLine] = Field(default_factory=list, max_length=100)
+
+
+class EditorRequest(BaseModel):
+    enabled: bool = True
+    profile: str = Field("", max_length=editing.MAX_PROFILE)
+    news: List[SourceLine] = Field(default_factory=list, max_length=100)
 
 
 DISABLED = "De dagpodcast staat uit: zet PODCAST_DAILY_ENABLED en de Gemini-sleutel."
@@ -96,8 +105,33 @@ async def listener(session=Depends(get_async_session)):
 
 @router.put("/listener")
 async def set_listener(body: ListenerRequest, session=Depends(get_async_session)):
-    saved = await listening.save(session, body.always, body.often)
+    saved = await listening.save(session, body.always, body.often, body.seldom)
     return {**saved.lists, "unmatched": await listening.unmatched(session, saved)}
+
+
+@router.get("/editor")
+async def editor(session=Depends(get_async_session)):
+    """Het profiel en de nieuwsbronnen van de redacteur, en of hij aan staat."""
+    found = await editing.load(session)
+    return {**found.__dict__, "active": found.active}
+
+
+@router.put("/editor")
+async def set_editor(body: EditorRequest, session=Depends(get_async_session)):
+    saved = await editing.save(session, editing.Settings(body.enabled, body.profile, body.news))
+    return {**saved.__dict__, "active": saved.active}
+
+
+@router.get("/preview")
+async def preview(request: Request, minutes: Literal[15, 30, 60] = 15, session=Depends(get_async_session)):
+    """Wat de redacteur nu zou kiezen, zonder iets te schrijven of op te nemen. Kost één modelaanroep."""
+    found = await ps.gather(session)
+    model, wpm = await ps.default_model(session), await ps.measured_wpm(session)
+    await session.rollback()                    # geen verbinding vasthouden tijdens de modelaanroep
+    try:
+        return await ps.preview(LLMService(request.app.state.http_client), model, found, minutes, wpm)
+    except ps.ScriptError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @router.get("/feed")
