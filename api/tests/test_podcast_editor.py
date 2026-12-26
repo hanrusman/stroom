@@ -81,6 +81,17 @@ def test_thin_and_double_material_is_kept_out():
         assert pe.parse(garbage, found, PLAN) is None
 
 
+def test_a_topic_he_wants_more_of_wins_from_a_slightly_higher_score():
+    found = material(item(1, priority=8), item(2, priority=8.5, topics=["Economics"]), item(3, priority=7.6, topics=["Kids"]))
+    data = json.loads(answer(found, own=[[1], [2], [3]]))
+    assert stories((None, pe.parse(json.dumps(data), found, PLAN)[1])) == [[2], [1], [3]]
+    data["candidates"][2]["fit"] = "voorrang"
+    assert stories(pe.parse(json.dumps(data), found, PLAN)) == [[3], [2], [1]]
+    # Alleen een korte beschrijving draagt geen eigen verhaal zolang er iets beters is.
+    found.items[2].transcript, found.items[2].has_summary = "", False
+    assert stories(pe.parse(json.dumps(data), found, PLAN)) == [[2], [1]]
+
+
 def test_longer_forms_get_their_blocks_from_the_rest():
     talk = item(6, kind="podcast", words=5000, priority=7)
     found = material(*[item(n, priority=9 - n / 10) for n in range(1, 4)], item(4, news=True), item(5, news=True), talk,

@@ -152,7 +152,7 @@ async def test_a_day_goes_from_plan_to_script_to_recording(db):
     assert done["voices"] == {"Mirjam": "Leda", "Ruben": "Puck"} and done["model"] == "gemini-3.8-flash-tts"
     turns = pd.parse_script(done["script"])
     assert done["words"] == pd.word_count(turns) and done["chunks_total"] == len(pd.chunk(turns)) >= 5
-    assert abs(done["words"] - 2550) < 400 and done["message"] is None
+    assert 2550 * 0.8 < done["words"] <= 2550 and done["message"] is None
     meta = done["script_meta"]
     assert meta["plan"]["target_words"] == 2550 and meta["material"]["items"] == 12
     assert [b["kind"] for b in meta["blocks"]] == ["story", "story", "story", "tip"] and len(meta["topics"]) == 3

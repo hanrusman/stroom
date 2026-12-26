@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import statistics
+import textwrap
 from dataclasses import dataclass, field
 from typing import List
 
@@ -41,6 +42,9 @@ FORM_MIN_WORDS = {30: 3000, 60: 6500}   # draagt het materiaal minder, dan de ko
 MIN_EPISODE_WORDS = 600
 MIN_STORY_WORDS = 300
 MAX_BLOCK_WORDS = 2600
+# Plafond per soort. Verhalen boven de 750 woorden vond de luisteraar meestal te lang, een navertelling
+# van 2.500 ook. Bijna alles stopt eerder: het doel is een bovengrens en geen norm.
+MAX_WORDS = {"story": 750, "leisure": 750, "long": 1600}
 FOLLOWUP_WORDS = 200
 MAX_FRESH = 160
 MAX_OLDER = 50
@@ -50,6 +54,7 @@ MAX_ITEMS = {"story": 4, "followup": 2, "theme": 7, "closing": 3, "long": 1, "le
 # Hoeveel woorden gesprek een stuk kan dragen, naar wat Stroom ervan heeft.
 POTENTIAL = {"transcript": 900, "summary": 400, "description": 150}
 MAX_POTENTIAL = 2000                # een lange aflevering draagt meer, tot dit aantal
+WINDOWS = 8                         # plekken in het gesprek waar een fragment vandaan komt
 LEAD_CHARS = 400                    # wat de redacteur van elk stuk leest
 AUDIO = ("podcast", "video")
 RERUN = re.compile(r"\b(?:best of|re-?release|from the vault|herhaling|heruitzending|rebroadcast|encore|rerun)\b|\bessentials:"
@@ -225,6 +230,14 @@ def numbers_to_words(text):
     return _NUMBER.sub(_spell, text)
 
 
+# Wat de stem anders verkeerd zegt. Hoofdlettergevoelig en alleen als los woord.
+SAY = {"PG": "Peegee"}
+
+
+def pronounceable(text):
+    return re.sub(rf"\b(?:{'|'.join(SAY)})\b", lambda match: SAY[match.group(0)], text)
+
+
 # --- Vormcontrole ----------------------------------------------------------
 
 def clean_script(raw, names=None, spell=True):
@@ -253,7 +266,7 @@ def clean_script(raw, names=None, spell=True):
         spoken = re.sub(r"[\[(](?:[^\])]*)[\])]", lambda m: "" if len(m.group(0).split()) <= 3 else ", " + m.group(0)[1:-1] + ",", spoken)
         spoken = re.sub(r"\s*[—–]\s*", ", ", spoken)
         if spell:
-            spoken = numbers_to_words(spoken)
+            spoken = pronounceable(numbers_to_words(spoken))
         spoken = re.sub(r"\s+", " ", spoken)
         spoken = re.sub(r"(^|[.!?] )([a-zé])", lambda m: m.group(1) + m.group(2).upper(), spoken)
         spoken = re.sub(r"\s+([,.!?])", r"\1", spoken)
@@ -582,7 +595,7 @@ def allocate(outline, plan):
         followup.words = FOLLOWUP_WORDS
 
     def cap(block):
-        return max(150, min(MAX_BLOCK_WORDS, round(capacity_words(block.items) * 1.3)))
+        return max(150, min(MAX_WORDS.get(block.kind, MAX_BLOCK_WORDS), round(capacity_words(block.items) * 1.3)))
 
     def fit(block, wanted, minimum):
         block.words = min(cap(block), max(minimum, round(wanted)))
@@ -590,8 +603,15 @@ def allocate(outline, plan):
     stories = outline["stories"]
     pool = target * shares["stories"] - (FOLLOWUP_WORDS if followup else 0)
     weight = sum(story.importance for story in stories)
+    ceiling = {}
     for story in stories:
-        fit(story, pool * story.importance / weight, MIN_STORY_WORDS)
+        wanted = pool * story.importance / weight
+        fit(story, wanted, MIN_STORY_WORDS)
+        # Vrijgekomen woorden rekken een licht verhaal niet op: hooguit een kwart erbij.
+        ceiling[id(story)] = min(cap(story), max(story.words, round(wanted * 1.25)))
+
+    def most(block):
+        return ceiling.get(id(block), cap(block))
     for kind in ("theme", "long", "leisure", "closing", "tip"):
         if kind in outline:
             fit(outline[kind], target * shares[kind], 60)
@@ -600,12 +620,12 @@ def allocate(outline, plan):
     left = target - sum(block.words for block in placed)
     for group in (stories, [outline[kind] for kind in ("theme", "long", "leisure") if kind in outline]):
         while left >= 50:
-            room = [block for block in group if block.words < cap(block)]
+            room = [block for block in group if block.words < most(block)]
             if not room:
                 break
             weight, share = sum(block.importance for block in room), left
             for block in room:
-                extra = min(cap(block) - block.words, max(1, round(share * block.importance / weight)), left)
+                extra = min(most(block) - block.words, max(1, round(share * block.importance / weight)), left)
                 block.words += extra
                 left -= extra
     order = stories + [outline[kind] for kind in ("followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
@@ -648,23 +668,39 @@ def unverified_numbers(script, items):
 
 
 def passages(transcript, budget):
-    """Het begin van het transcript plus de zinnen waar getallen in staan: daar gaat het mis."""
+    """Fragmenten uit het hele transcript: het begin, het slot, stukken op gelijke afstand
+    daartussen en zinnen met getallen. Een punt laat in het gesprek telt zo ook mee."""
     if len(transcript) <= budget:
         return transcript
-    head = transcript[:budget // 3]
-    sentences = re.split(r"(?<=[.!?])\s+", transcript[len(head):])
-    wanted = set()
-    for index, sentence in enumerate(sentences):
-        if re.search(r"\d", sentence):
-            wanted.update(i for i in (index - 1, index, index + 1) if 0 <= i < len(sentences))
-    rest, size, previous = [], 0, None
-    for index in sorted(wanted):
-        if size + len(sentences[index]) > budget - len(head):
-            break
-        rest.append(("" if previous == index - 1 else "[...] ") + sentences[index])
-        size += len(sentences[index]) + 1
+    pieces, width = [], min(400, max(80, budget // 25))
+    for sentence in re.split(r"(?<=[.!?])\s+", transcript):
+        # Automatische ondertiteling heeft soms geen leestekens; dan is alles één zin.
+        pieces += textwrap.wrap(sentence, width) if len(sentence) > width else [sentence]
+    count, chosen, size = len(pieces), set(), 0
+
+    def take(indices, share):
+        nonlocal size
+        limit = min(budget, size + round(budget * share))
+        for index in indices:
+            if index in chosen:
+                continue
+            if size + len(pieces[index]) + 1 > limit:
+                break
+            chosen.add(index)
+            size += len(pieces[index]) + 1
+
+    take(range(count), 0.25)
+    take(range(count - 1, -1, -1), 0.15)
+    for window in range(1, WINDOWS + 1):
+        take(range(count * window // (WINDOWS + 1), count), 0.4 / WINDOWS)
+    numbers = [index for index, piece in enumerate(pieces) if re.search(r"\d", piece)]
+    spread = [index for offset in range(WINDOWS) for index in numbers[offset::WINDOWS]]
+    take([near for index in spread for near in (index, index - 1, index + 1) if 0 <= near < count], 1.0)
+    text, previous = [], -1
+    for index in sorted(chosen):
+        text.append(("" if previous == index - 1 else "[...] ") + pieces[index])
         previous = index
-    return head + " " + " ".join(rest)
+    return " ".join(text)
 
 
 # --- Uitschrijven ----------------------------------------------------------
@@ -672,7 +708,12 @@ def passages(transcript, budget):
 RULES = (
     "Regels:\n"
     "- Gebruik alleen feiten uit het materiaal. Verzin geen cijfers, namen, citaten of verbanden. Wat er niet "
-    "staat, zeg je niet; je mag wel zeggen dat iets in de stukken onduidelijk blijft.\n"
+    "staat, laat je weg, zonder dat te melden. Alleen als het voor de luisteraar uitmaakt, zeg je één keer dat "
+    "iets onbekend of niet bevestigd is, bijvoorbeeld bij een beschuldiging.\n"
+    "- Het transcript bestaat soms uit fragmenten, gescheiden door [...]. Zeg nooit hoeveel je hebt gelezen of "
+    "gehoord, en beweer niets over wat er tussen de fragmenten gebeurt.\n"
+    "- Feiten dragen het verhaal. Een mening geef je kort weer, met de naam van wie haar heeft, en je bouwt er "
+    "geen verhaal op.\n"
     "- Bij een stuk met een transcript geldt het transcript. De samenvatting is door een model gemaakt en bevat "
     "soms fouten in namen en getallen. Spel namen zoals in de titel.\n"
     "- Noem de bron bij naam wanneer een stuk ter sprake komt, en opnieuw als een andere bron aan de beurt is. "
@@ -680,7 +721,7 @@ RULES = (
     "- Voor de luisteraar bestaan alleen de bronnen: de krant, de podcast, de aflevering. Praat nooit over 'de "
     "samenvatting', 'het transcript', 'het materiaal' of 'de stukken die ik kreeg'.\n"
     "- De voorbeeldzinnen hieronder of hierboven zijn er alleen voor de toon. Neem ze niet over.\n"
-    "- Zeg het erbij als iets een eigen inschatting is of niet bevestigd is.\n"
+    "- Zeg het erbij als iets een eigen inschatting is.\n"
     "- Spreektaal, Nederlands uit Nederland, rustig en zakelijk. Geen marketingtaal, geen stellingen in de vorm "
     "'niet dit, maar dat', geen slotzin die samenvat of een wijsheid meegeeft.\n"
     "- Schrijf getallen in cijfers, zoals 4000, 14,6 procent en 2028. Ze worden daarna automatisch voluit gezet. "
@@ -701,9 +742,6 @@ INTERVIEW = (
     "{b}: 4000, volgens de NOS. Het CDA zei: dan geef je deze jongen voorrang boven al die anderen. Dat is een "
     "verdedigbare afweging. Alleen ging de rechter daar niet over. Die keek naar één dossier waarin de staat "
     "zelf al ja had gezegd.\n"
-    "{a}: Wisten de Kamerleden bij de stemming dat het visum er al lag?\n"
-    "{b}: Dat kan ik uit deze stukken niet opmaken. Ik zou het wel willen weten, want het verandert wat die "
-    "stemming betekende.\n"
 )
 CONVERSATION = (
     "Je schrijft het verdiepende deel van een dagelijkse podcast voor één luisteraar, in de vorm van de podcast "
@@ -711,7 +749,7 @@ CONVERSATION = (
     "leggen ze naast elkaar.\n"
     "Opbouw: ze gaan de bronnen één voor één langs. Wie zegt wat, met de getallen erbij, en wat dat betekent voor "
     "de vraag. Ze vragen bij elkaar door. Minstens één keer wantrouwt de één een bron en zegt waarom, en "
-    "antwoordt de ander met wat er feitelijk in het stuk staat. Ze benoemen wat de stukken niet beantwoorden. "
+    "antwoordt de ander met wat er feitelijk in het stuk staat. Blijft de kern van de vraag open, dan zeggen ze dat één keer. "
     "Advies van een bron geven ze weer als advies van die bron; zelf geven ze geen advies. Het deel eindigt "
     "zonder samenvatting.\n"
     "Voorbeeld van de toon:\n"
@@ -728,14 +766,18 @@ SHORT = (
 FORM = {"story": INTERVIEW, "followup": INTERVIEW, "leisure": INTERVIEW,
         "theme": CONVERSATION, "long": CONVERSATION, "closing": SHORT, "tip": SHORT}
 BODY_BUDGET = {"story": 3500, "followup": 2500, "leisure": 3500, "theme": 2200, "long": 5000, "closing": 2500, "tip": 1500}
-TRANSCRIPT_BUDGET = {"story": 5000, "followup": 3000, "leisure": 5000, "theme": 3500, "long": 16000, "closing": 3000, "tip": 1500}
+TRANSCRIPT_BUDGET = {"story": 20000, "followup": 6000, "leisure": 20000, "theme": 8000, "long": 40000, "closing": 4000, "tip": 6000}
+
+
+SHORTEST = 0.5                      # korter dan dit deel van het maximum is te mager
 
 
 def block_messages(block, order, names):
     a, b = names
     stories = [other for other in order if other.kind == "story"]
-    low, high = round(block.words * 0.85), round(block.words * 1.15)
-    length = f"Lengte: ongeveer {block.words} woorden gesproken tekst, tussen {low} en {high}."
+    length = (f"Lengte: ongeveer {block.words} woorden gesproken tekst is het maximum. Stop zodra het punt gemaakt is; "
+              f"{round(block.words * SHORTEST)} woorden is ook goed. Elke vraag brengt iets nieuws; geen herhaling, "
+              "geen zijpaden.")
     if block.kind == "story":
         position = stories.index(block)
         brief = [f"Verhaal {position + 1} van {len(stories)}: {block.title}"]
@@ -816,7 +858,7 @@ async def write_block(llm, model, block, order, names, usage):
         words = script_words(draft)
         if words and (best is None or abs(words - block.words) < abs(best[2] - block.words)):
             best = (draft, notes, words)
-        if block.words * 0.8 <= words <= block.words * 1.4:
+        if block.words * SHORTEST * 0.9 <= words <= block.words * 1.2:
             break
         if words:
             direction = "te kort" if words < block.words else "te lang"

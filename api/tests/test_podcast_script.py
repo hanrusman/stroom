@@ -223,12 +223,12 @@ def test_words_follow_importance_and_what_the_material_carries():
     order = ps.allocate({"stories": stories, "tip": ps.Block("tip", "Tip", "", found.items[6:7])}, plan)
     assert [b.kind for b in order] == ["story", "story", "story", "tip"]
     pool = 2550 * 0.94
-    assert [b.words for b in order[:3]] == [round(pool * 5 / 9), round(pool * 3 / 9), ps.MIN_STORY_WORDS]
+    assert [b.words for b in order[:3]] == [750, 750, round(pool / 9 * 1.25)]
     assert order[3].words == round(2550 * 0.06)
-    # Een dun stuk krijgt niet meer dan het kan dragen; wat overblijft gaat naar wie ruimte heeft.
+    # Een dun stuk krijgt niet meer dan het kan dragen, en een licht verhaal wordt niet opgerekt om de tijd te vullen.
     thin = [ps.Block("story", "Dun", "", [item(1, "description")], 5), ps.Block("story", "Dik", "", found.items[0:4], 1)]
     order = ps.allocate({"stories": thin}, plan)
-    assert [b.words for b in order] == [195, 2080]                  # 4 x 400 x 1,3: ook dat heeft een plafond
+    assert [b.words for b in order] == [195, round(2550 / 6 * 1.25)]
     # Een half uur: verdieping, slot en een vervolg dat van de verhalen afgaat.
     plan = ps.budget(30, 170, material(14))
     blocks = {"stories": [ps.Block("story", f"V{n}", "", found.items[n:n + 2], 3) for n in range(3)],
@@ -268,6 +268,26 @@ def test_passages_keep_the_sentences_with_numbers():
     assert ps.passages("kort", 1500) == "kort"
 
 
+def test_passages_cover_the_whole_conversation():
+    transcript = " ".join(f"Zin {chr(97 + n // 26 % 26)}{chr(97 + n % 26)} gaat over iets." for n in range(600))
+    spoken = [f"Zin {chr(97 + n // 26 % 26)}{chr(97 + n % 26)} gaat" for n in range(600)]
+    text = ps.passages(transcript, 4000)
+    where = [n for n, start in enumerate(spoken) if start in text]
+    assert len(text) <= 4000 * 1.05 and where[0] == 0 and where[-1] == 599
+    assert max(b - a for a, b in zip(where, where[1:])) < 90            # nergens een groot gat
+    # Ondertiteling zonder leestekens is één lange zin; ook daar komt het slot mee.
+    flat = ps.passages("woord " * 5000 + "einde", 3000)
+    assert 2000 < len(flat) <= 3200 and flat.endswith("einde") and "[...]" in flat
+
+
+def test_the_writer_never_talks_about_what_he_read():
+    block = ps.Block("story", "Kaas", "Hoe zit dat?", material(1).items, 3, 600)
+    system = ps.block_messages(block, [block], ["Mirjam", "Ruben"])[0]["content"]
+    assert "Zeg nooit hoeveel je hebt gelezen" in system and "Feiten dragen het verhaal" in system
+    script, _ = ps.clean_script("Mirjam: PG vertelt over de PGO.", ["Mirjam", "Ruben"])
+    assert script == "Mirjam: Peegee vertelt over de PGO."
+
+
 def test_block_messages_follow_the_form():
     found = material(6, older=1)
     found.items[0] = item(1, "transcript", source="NOS", title="Uitspraak", transcript="Er zijn 4000 kinderen. " + "woord " * 900)
@@ -281,7 +301,7 @@ def test_block_messages_follow_the_form():
     assert "Geen begroeting, geen datum" in system and "Schrijf getallen in cijfers" in system
     assert "eindigt met de regel 'Mirjam: Dank je wel.'" in system
     assert user.startswith("Verhaal 1 van 2: De bril\nDe vraag van Mirjam: Waarom mag hij niet verkocht worden?")
-    assert "ongeveer 700 woorden gesproken tekst, tussen 595 en 805" in user
+    assert "ongeveer 700 woorden gesproken tekst is het maximum" in user and "350 woorden is ook goed" in user
     assert "Dit is het begin van de aflevering" in user and "Het visum" in user
     assert "Bron: NOS (article)" in user and "Uit het transcript of de oorspronkelijke tekst:\nEr zijn 4000 kinderen." in user
     second = ps.block_messages(stories[1], order, ["Mirjam", "Ruben"])[1]["content"]
@@ -308,8 +328,8 @@ async def test_a_quarter_is_three_stories_by_importance_and_a_tip():
     assert all(model == "test-model" for model, _ in llm.calls) and meta["usage"]["calls"] == 5
     assert [b["kind"] for b in meta["blocks"]] == ["story", "story", "story", "tip"]
     targets = [b["target_words"] for b in meta["blocks"]]
-    # Verhaal 1 en 2 zitten op hun plafond (400 x 1,3 per stuk); de rest gaat naar verhaal 3.
-    assert targets == [1040, 520, 837, 153] and sum(targets) == 2550
+    # Geen verhaal boven de 750 woorden, en verhaal 2 draagt niet meer dan 400 x 1,3. Dan wordt de aflevering korter.
+    assert targets == [750, 520, 599, 153]
     lines = result["script"].splitlines()
     assert lines[-1] == "Mirjam: Alles wat we noemden staat in Stroom, met de bron erbij. Tot morgen."
     assert {line.split(":")[0] for line in lines} == {"Mirjam", "Ruben"}
@@ -365,12 +385,12 @@ async def test_wrong_number_gets_one_repair_from_the_transcript():
 
 
 async def test_too_short_block_gets_one_retry_with_the_count():
-    answers = iter([dialogue(100), dialogue(1500), dialogue(500)])
+    answers = iter([dialogue(100), dialogue(800), dialogue(500)])
     llm = FakeLLM(outline_json([([1, 2, 3], 3), ([4], 1)]), block=lambda messages: next(answers))
     result = await ps.write_script(llm, "m", material(6), 15, concurrency=1)
     retry = llm.block_calls()[1]
     assert "Dit zijn 100 woorden; dat is te kort" in retry[-1]["content"] and len(llm.block_calls()) == 3
-    assert [b["words"] for b in result["meta"]["blocks"]] == [1500, 500] and result["meta"]["notes"] == []
+    assert [b["words"] for b in result["meta"]["blocks"]] == [800, 500] and result["meta"]["notes"] == []
 
 
 async def test_bad_outline_falls_back_and_unusable_text_fails():
@@ -449,4 +469,4 @@ def test_a_long_conversation_carries_more_and_shows_more_transcript():
     block = ps.Block("story", "Lang", "", [long], words=1500)
     small = ps.Block("story", "Kort", "", [long], words=200)
     size = lambda b: len(ps.block_messages(b, [b], ["A", "B"])[1]["content"])
-    assert size(block) > 28000 and size(small) < 11000
+    assert size(block) > 28000 and size(small) < 23000
