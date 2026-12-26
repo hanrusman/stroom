@@ -44,16 +44,37 @@ def _segments(segments: Any) -> list[dict]:
     return out
 
 
+def word_starts(seg: dict, words: list[str]) -> list[float]:
+    """Geschatte begintijd per woord: naar rato van de tekstlengte over het segment verdeeld.
+
+    Oude transcripten hebben segmenten van ~30 s (whisperx batched); met alleen de
+    segmentbegintijd sprong een moment mediaan 10 s te vroeg (gemeten 4 december 2026 op
+    vier opnames, 661 citaten: 23% landde binnen het venster van -3 tot +2 s rond het
+    citaat). Met deze schatting landde 98% erbinnen, mediaan 0,4 s naast. Nieuwe
+    transcripten van samenvat-agent hebben per zin uitgelijnde segmenten (vps-stacks,
+    samenvat-agent/docs/woordtijden.md); daar gaat het van mediaan 0,16 naar 0,05 s."""
+    st = float(seg["start"])
+    end = seg.get("end")
+    span = float(end) - st if isinstance(end, (int, float)) and end > st else 0.0
+    total = sum(len(w) + 1 for w in words) or 1
+    out, c = [], 0
+    for w in words:
+        out.append(st + span * c / total)
+        c += len(w) + 1
+    return out
+
+
 def locate_quotes(segments: Any, quotes: list[str], window: int = EXACT_WINDOW) -> list[Optional[float]]:
-    """Begintijd (s) van het segment waar het citaat letterlijk begint, per
-    citaat; None als het niet letterlijk in het transcript staat. Een citaat
+    """Begintijd (s) van het eerste gevonden citaatwoord (geschat binnen het
+    segment, zie word_starts), per citaat; None als het niet letterlijk in het
+    transcript staat. Een citaat
     telt als gevonden zodra `window` woorden op een rij overeenkomen."""
     stream: list[str] = []
     starts: list[float] = []
     for seg in _segments(segments):
-        for w in _words(seg.get("text")):
-            stream.append(w)
-            starts.append(float(seg["start"]))
+        words = _words(seg.get("text"))
+        stream += words
+        starts += word_starts(seg, words)
     if not stream:
         return [None] * len(quotes)
     index: dict[tuple, int] = {}

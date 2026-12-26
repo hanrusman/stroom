@@ -211,12 +211,19 @@ async def source_media(run_id: str, ref: str = Path(pattern=r"^S\d+$"),
     src, media, segments = await _source_media(run, ref)
     findings = src.get("findings") or []
     cached = await _cached_moments(run_id, src["item_id"], len(findings))
-    if cached is not None:
-        return {**media, "moments": cached, "pending": False}
     exact = rm.locate_quotes(segments, [f.get("quote") or "" for f in findings])
+    if cached is not None:
+        return {**media, "moments": _fresh_exact(cached, exact), "pending": False}
     moments = [{"t": t, "exact": True} if t is not None else None for t in exact]
     pending = bool(segments) and any(m is None for m in moments) and media["format"] in ("podcast", "video")
     return {**media, "moments": moments, "pending": pending}
+
+
+def _fresh_exact(cached: list, exact: list) -> list:
+    """Letterlijke citaten altijd opnieuw opzoeken (goedkoop): zo krijgen al bewaarde
+    momenten de preciezere tijden mee als het transcript of de zoeker beter wordt.
+    De modelmomenten (≈) blijven uit de cache."""
+    return [{"t": t, "exact": True} if t is not None else c for t, c in zip(exact, cached)]
 
 
 # Lopende momentenzoektochten per (run, item); één uvicorn-proces, dus in-process volstaat.
@@ -240,7 +247,8 @@ async def source_moments(run_id: str, request: Request, ref: str = Path(pattern=
         async with lock:
             cached = await _cached_moments(run_id, src["item_id"], len(findings))
             if cached is not None:
-                return {"moments": cached}
+                exact = rm.locate_quotes(segments, [f.get("quote") or "" for f in findings])
+                return {"moments": _fresh_exact(cached, exact)}
             moments, model = await rm.locate_moments(_llm(request), segments, findings)
             if model is None and any(m is None for m in moments):
                 # Model faalde (of geen transcript): niet bewaren, later opnieuw proberen.
