@@ -206,9 +206,11 @@ De keten, per aangevraagde dag:
    de redacteur. Geeft een stuk van vandaag nieuwe informatie over zo'n onderwerp, dan
    komt er een kort blok "nieuw bij een eerder onderwerp".
 5. **Uitschrijven.** Per blok één aanroep, twee tegelijk. Het model krijgt van elk stuk
-   de samenvatting en uit het transcript het begin plus de zinnen waar getallen in
-   staan; een langer blok krijgt meer transcript. Wijkt de lengte meer dan 20 procent naar beneden of 40 naar boven af, dan
-   volgt één herkansing.
+   de samenvatting en, als het transcript te lang is, fragmenten uit het hele gesprek:
+   begin, slot, acht plekken daartussen en zinnen met getallen. De lengte is een
+   maximum: een verhaal hooguit 750 woorden, een navertelling 1.600. Het model stopt
+   zodra het punt gemaakt is; de aflevering mag dus korter uitvallen dan gekozen.
+   Onder 45 procent van het maximum of 20 procent erboven volgt één herkansing.
 6. **Getallen.** Het model schrijft getallen in cijfers. Elk getal vanaf 13 wordt
    teruggezocht in het transcript of de oorspronkelijke tekst; de samenvatting telt
    alleen als er geen transcript is, want die is door een model gemaakt en zit er soms

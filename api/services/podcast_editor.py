@@ -29,8 +29,10 @@ MAX_TOKENS = 32000                  # denkmodellen tellen hun denktokens mee
 OWN, CANDIDATES, NEWS = 2, 8, 3
 LEADS, PER_SOURCE = 60, 5           # zoveel stukken krijgen een kern; hooguit zoveel per bron
 SOLID = 800                         # woorden die een verhaal uit eigen bron moet kunnen dragen
+THIN = 300                          # minder kan geen eigen verhaal zijn: alleen een korte beschrijving
 NEUTRAL = 6.5
 CONVERSATION_MINUTES = 20
+FIT = {"voorrang": 1.5, "sterk": 0.5}   # wat de luisteraar vaker wil horen, wint van een iets hogere score
 GROUPS = {"AI": "vak", "Tech": "vak", "HR-tech": "vak",
           "Vandaag": "wereld", "International News": "wereld", "Politics NL": "wereld", "Economics": "wereld",
           "Kids": "zelf en gezin", "Health": "zelf en gezin", "Sports": "zelf en gezin"}
@@ -143,7 +145,7 @@ Lever er hooguit acht, de hoogste voorrang eerst. Per kandidaat:
 - title: zakelijk, hooguit tien woorden.
 - question: de eerste vraag van de presentator. Het antwoord staat in de stukken en is meer dan ja of nee.
 - items: de codes, het belangrijkste stuk eerst.
-- fit: "sterk" als hij bij een sterk onderwerp van de luisteraar past, anders "middel".
+- fit: "voorrang" als hij bij een onderwerp past dat de luisteraar vaker wil horen, "sterk" bij een sterk onderwerp, anders "middel".
 
 NEWS: HET NIEUWS VAN DE DAG
 Hooguit drie gebeurtenissen van de laatste dag, het zwaarste eerst. Hier telt de voorrang niet. Kies op gevolgen: een uitspraak, een besluit, een ramp of een onthulling waar mensen of bedrijven morgen iets van merken. Nieuws hoeft niet bij zijn onderwerpen te passen; wegen twee gebeurtenissen even zwaar, dan gaat die uit zijn onderwerpen voor. Zet alle stukken over de gebeurtenis bij elkaar, hooguit vier, liefst van meerdere bronnen. Productnieuws, geruchten en gewone beurs- en bedrijfscijfers horen hier niet. Staat de gebeurtenis in Hoort hij al, neem haar dan alleen als een stuk feiten geeft die daar ontbreken. Zelfde velden als bij candidates, zonder fit.
@@ -265,32 +267,33 @@ def choose(own, news):
     """Twee verhalen uit eigen bronnen plus één nieuwsverhaal; ontbreekt het een, dan meer van het ander."""
     picked = []
 
-    def allowed(candidate, solid):
+    def allowed(candidate, least):
         used = {item.number for other in picked for item in other.block.items}
         return (candidate not in picked and candidate.lead.source not in {other.lead.source for other in picked}
                 and not any(item.number in used for item in candidate.block.items)
-                and (candidate.carries >= SOLID or not solid))
+                and candidate.carries >= least)
 
-    def take(pool, limit, solid):
+    def take(pool, limit, least):
         while len(picked) < limit:
             # Een tweede verhaal uit dezelfde hoek moet een punt hoger staan.
             taken = {group(other.lead) for other in picked}
-            options = [c for c in pool if allowed(c, solid)]
+            options = [c for c in pool if allowed(c, least)]
             if not options:
                 return
             picked.append(max(options, key=lambda c: c.rank - (group(c.lead) in taken)))
 
-    take(own, OWN, True)
-    take(own, OWN, False)
+    take(own, OWN, SOLID)
+    take(own, OWN, THIN)
     # Nieuws in de volgorde van de redacteur, maar liever met twee bronnen of een stuk met tekst.
-    options = [c for c in news if allowed(c, False)]
+    options = [c for c in news if allowed(c, 0)]
     options.sort(key=lambda c: not (len(c.sources) >= 2 or c.carries >= SOLID))
     picked += options[:1]
-    take(own, ps.STORIES, True)
+    take(own, ps.STORIES, SOLID)
     for candidate in options[1:]:
-        if len(picked) < ps.STORIES and allowed(candidate, False):
+        if len(picked) < ps.STORIES and allowed(candidate, 0):
             picked.append(candidate)
-    take(own, ps.STORIES, False)
+    take(own, ps.STORIES, THIN)
+    take(own, 2, 0)                     # liever een mager verhaal dan geen aflevering
     return picked
 
 
@@ -324,7 +327,7 @@ def parse(raw, material, plan):
         items.sort(key=lambda item: -item.priority)
         # Alleen nieuwsbronnen: dat is nieuws, ook als het model het hier zette.
         is_news = all(item.news for item in items)
-        rank = items[0].priority + 0.5 * str(entry.get("fit") or "").lower().startswith("sterk")
+        rank = items[0].priority + FIT.get(str(entry.get("fit") or "").strip().lower(), 0)
         (news if is_news else own).append(Candidate(block("story", entry, items), is_news, rank))
     first = []
     for entry in _entries(data.get("news"))[:NEWS]:
