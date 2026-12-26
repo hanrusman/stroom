@@ -244,11 +244,13 @@ async def test_listen_link_serves_the_audio_of_that_day(db, monkeypatch):
         with pytest.raises(HTTPException) as error:
             await routes.listen_link(TODAY - timedelta(days=3), req(), sig=plan.sign(TODAY - timedelta(days=3), "audio"), session=session)
         assert error.value.status_code == 404                  # geldige link, geen aflevering
-        # Na twee weken werkt dezelfde link niet meer.
-        monkeypatch.setattr(plan, "now", lambda: datetime(2027, 1, 9, 7, 0))
+        # Maanden later werkt dezelfde link nog; de dag ervoor nog niet.
+        monkeypatch.setattr(plan, "now", lambda: datetime(2027, 6, 1, 7, 0))
+        assert await content(await routes.listen_link(TODAY, req(), sig=plan.sign(TODAY, "audio"), session=session)) == b"mp3"
+        monkeypatch.setattr(plan, "now", lambda: datetime(2026, 12, 24, 7, 0))
         with pytest.raises(HTTPException) as error:
             await routes.listen_link(TODAY, req(), sig=plan.sign(TODAY, "audio"), session=session)
-        assert error.value.status_code == 410
+        assert error.value.status_code == 404
 
 
 async def test_audio_comes_in_parts_for_podcast_apps(tmp_path):
@@ -291,7 +293,8 @@ async def test_feed_lists_what_can_still_be_played(db, monkeypatch):
     itunes = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
     assert channel.findtext(itunes + "block") == "Yes"
     items = channel.findall("item")
-    assert [i.findtext("title") for i in items] == ["Kaas & brood (vrijdag 25 december)", "Kaas & brood (woensdag 23 december)"]
+    assert [i.findtext("title") for i in items] == ["Kaas & brood (vrijdag 25 december)", "Kaas & brood (woensdag 23 december)",
+                                                    "Kaas & brood (donderdag 10 december)"]
     first = items[0]
     assert first.findtext("description") == "Kaas & brood <b>\n  Bron: Titel" and first.findtext(itunes + "duration") == "612"
     assert first.findtext("pubDate") == "Fri, 25 Dec 2026 05:40:00 +0000"
@@ -330,6 +333,9 @@ async def test_feed_over_http_without_login_details(db, monkeypatch):
         path = lambda url: url.removeprefix("https://stroom.test/api")
         feed = await client.get(path(plan.feed_url()))
         assert feed.status_code == 200 and (await client.head(path(plan.feed_url()))).status_code == 200
+        image = ET.fromstring(feed.content).find("channel/{http://www.itunes.com/dtds/podcast-1.0.dtd}image").attrib["href"]
+        logo = await client.get(path(image))
+        assert (logo.status_code, logo.headers["content-type"], logo.content[:2]) == (200, "image/jpeg", b"\xff\xd8")
         audio = path(ET.fromstring(feed.content).find("channel/item/enclosure").attrib["url"])
         part = await client.get(audio, headers={"Range": "bytes=2-4"})
         assert (part.status_code, part.content, part.headers["content-range"]) == (206, b"234", "bytes 2-4/10")

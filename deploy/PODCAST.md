@@ -273,7 +273,7 @@ De dagplanner (`services/podcast_plan.py`) maakt elke dag een aflevering zonder 
 - **05:30**: de dag gaat naar de scriptworker en daarna naar de opname. Kiezen kan tot dat moment.
 - **Klaar**: een melding met een link naar de audio. Mislukt het, dan staat de fout in de melding.
 
-De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roept ze aan zonder in te loggen; de handtekening is een HMAC over de dag en de keuze, met `STROOM_INTERNAL_TOKEN` als sleutel. Een link werkt alleen voor die ene dag en die ene keuze: kiezen kan tot de dag zelf, luisteren tot twee weken erna. Met `PODCAST_DAILY_LINK_SECRET` krijgen de links een eigen sleutel; die vervangen trekt alle oude links in.
+De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roept ze aan zonder in te loggen; de handtekening is een HMAC over de dag en de keuze, met `STROOM_INTERNAL_TOKEN` als sleutel. Een link werkt alleen voor die ene dag en die ene keuze: kiezen kan tot de dag zelf, luisteren zolang de aflevering bestaat. Met `PODCAST_DAILY_LINK_SECRET` krijgen de links een eigen sleutel; die vervangen trekt alle oude links in.
 
 | Variabele | Standaard | |
 |---|---|---|
@@ -284,7 +284,7 @@ De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roep
 | `PODCAST_DAILY_DEFAULT_MINUTES` | `15` | Lengte zonder antwoord |
 | `NTFY_ENDPOINT`, `NTFY_TOPIC`, `NTFY_TOKEN` | | Dezelfde als voor de melding van de scorer |
 
-**Podcastfeed.** `GET /podcast-daily/feed` geeft na inloggen één vast, ondertekend adres. Een podcastapp haalt daar de afleveringen van de laatste twee weken op, zonder login. Wie het adres heeft, kan meeluisteren: deel het niet, en kies bij het toevoegen in Pocket Casts voor een privéfeed. De feed staat op `itunes:block`. `PODCAST_DAILY_LINK_SECRET` vervangen trekt het adres in; daarna moet de app het nieuwe krijgen. Afleveringen die na twee weken nog in de app staan, spelen alleen als ze gedownload zijn.
+**Podcastfeed.** `GET /podcast-daily/feed` geeft na inloggen één vast, ondertekend adres. Een podcastapp haalt daar alle afleveringen op, zonder login. Er verdwijnt niets vanzelf. Wie het adres heeft, kan meeluisteren: deel het niet, en kies bij het toevoegen in Pocket Casts voor een privéfeed. De feed staat op `itunes:block`. `PODCAST_DAILY_LINK_SECRET` vervangen trekt het adres in; daarna moet de app het nieuwe krijgen.
 
 Een dag overslaan: `PUT /podcast-daily/days/<dag>` met `{"minutes": null}` haalt de geplande dag weg, maar de planner zet hem om 05:30 terug. Wil je een tijd geen podcast, zet dan `PODCAST_DAILY_AUTO` uit.
 

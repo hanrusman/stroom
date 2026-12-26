@@ -262,13 +262,18 @@ async def feed_link(sig: str = "", session=Depends(get_async_session)):
     """De podcastfeed. Geen login: podcastapps kunnen niet inloggen, de handtekening is het bewijs."""
     if not planner.valid_feed(sig):
         raise HTTPException(403, "Deze link klopt niet.")
-    today = planner.now().date()
     rows = (await session.execute(sql("""
         SELECT id, day, title, script_meta, audio_seconds, finished_at FROM podcast_episodes
-        WHERE status='ready' AND day BETWEEN :first AND :today ORDER BY day DESC
-    """), {"first": today - timedelta(days=planner.LISTEN_DAYS), "today": today})).mappings().all()
+        WHERE status='ready' AND day <= :today ORDER BY day DESC
+    """), {"today": planner.now().date()})).mappings().all()
     return Response(feed.build(rows), media_type="application/rss+xml",
                     headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex"})
+
+
+@router.api_route("/link/omslag.jpg", methods=["GET", "HEAD"])
+async def cover():
+    """Het logo bij de feed. Podcastapps halen het zonder login op."""
+    return FileResponse(feed.COVER, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.api_route("/link/{day}/audio.mp3", methods=["GET", "HEAD"])
@@ -276,9 +281,8 @@ async def listen_link(day: date, request: Request, sig: str = "", session=Depend
     """De link uit de melding 'staat klaar' en uit de feed: de audio van die dag, zonder login."""
     if not planner.valid(day, "audio", sig):
         raise HTTPException(403, "Deze link klopt niet.")
-    today = planner.now().date()
-    if not today - timedelta(days=planner.LISTEN_DAYS) <= day <= today:
-        raise HTTPException(410, "Deze link is verlopen.")
+    if day > planner.now().date():
+        raise HTTPException(404, "Audio is nog niet beschikbaar.")
     job_id = (await session.execute(sql("SELECT id FROM podcast_episodes WHERE day=:day AND status='ready'"),
                                     {"day": day})).scalar()
     path = pd.audio_path(job_id) if job_id else None
