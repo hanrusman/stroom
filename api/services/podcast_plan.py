@@ -11,8 +11,8 @@ Staat de aflevering klaar, dan volgt een melding met een link naar de audio.
 De handtekening is een HMAC over de dag en de keuze, met het interne token als
 sleutel (of PODCAST_DAILY_LINK_SECRET). Wie een link onderschept kan hooguit de
 lengte van die ene dag kiezen of die ene aflevering afspelen. Kiezen kan tot de
-dag zelf, luisteren tot LISTEN_DAYS dagen erna. De podcastfeed heeft één vast
-adres; wie dat heeft, hoort alle afleveringen van de laatste LISTEN_DAYS dagen.
+dag zelf, luisteren zolang de aflevering bestaat. De podcastfeed heeft één vast
+adres; wie dat heeft, hoort alle afleveringen.
 
 Aan met PODCAST_DAILY_AUTO=1, bovenop PODCAST_DAILY_ENABLED. Zonder
 PODCAST_DAILY_PUBLIC_URL of NTFY_TOPIC komt er geen vraag en wordt elke
@@ -85,10 +85,6 @@ def public_url():
 
 # --- Ondertekende links ----------------------------------------------------
 
-# Zo lang na de dag van de aflevering werkt de luisterlink nog.
-LISTEN_DAYS = 14
-
-
 def _secret() -> str:
     """Eigen sleutel als die er is, zodat de links los van het interne token in
     te trekken zijn; anders het interne token."""
@@ -134,6 +130,11 @@ def choice_url(day: date, minutes: int) -> str:
 
 def audio_url(day: date) -> str:
     return f"{public_url()}/podcast-daily/link/{day.isoformat()}/audio.mp3?sig={sign(day, 'audio')}"
+
+
+def cover_url() -> str:
+    """Het logo van de podcast. Zonder handtekening: het beeld is niet geheim."""
+    return f"{public_url()}/podcast-daily/link/omslag.jpg"
 
 
 def feed_url() -> str:

@@ -6,6 +6,7 @@ waarvan de luisterlink nog werkt. Hij staat op `itunes:block`: het is een feed v
 """
 import re
 from email.utils import format_datetime
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from services import podcast_daily as pd
@@ -17,6 +18,7 @@ ATOM = "http://www.w3.org/2005/Atom"
 ET.register_namespace("itunes", ITUNES)
 ET.register_namespace("atom", ATOM)
 TITLE = "Stroom Dagpodcast"
+COVER = Path(__file__).resolve().parent.parent / "assets" / "dagpodcast-omslag.jpg"
 ABOUT = "Elke dag een aflevering uit je eigen bronnen in Stroom."
 _CONTROL = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
@@ -46,6 +48,7 @@ def build(rows):
     _add(channel, "description", ABOUT)
     _add(channel, "language", "nl")
     _add(channel, f"{{{ATOM}}}link", href=planner.feed_url(), rel="self", type="application/rss+xml")
+    _add(channel, f"{{{ITUNES}}}image", href=planner.cover_url())
     _add(channel, f"{{{ITUNES}}}block", "Yes")
     _add(channel, f"{{{ITUNES}}}explicit", "false")
     _add(channel, f"{{{ITUNES}}}author", "Stroom")
