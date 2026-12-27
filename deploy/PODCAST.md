@@ -286,6 +286,12 @@ De knoppen zijn ondertekende links (`/podcast-daily/link/...`). De telefoon roep
 
 **Podcastfeed.** `GET /podcast-daily/feed` geeft na inloggen één vast, ondertekend adres. Een podcastapp haalt daar alle afleveringen op, zonder login. Er verdwijnt niets vanzelf. Wie het adres heeft, kan meeluisteren: deel het niet, en kies bij het toevoegen in Pocket Casts voor een privéfeed. De feed staat op `itunes:block`. `PODCAST_DAILY_LINK_SECRET` vervangen trekt het adres in; daarna moet de app het nieuwe krijgen.
 
+**Shownotes en lessenpagina.** Elke opgenomen aflevering wordt ook een gewoon item in Stroom, met hetzelfde id (`services/podcast_page.py`). De shownotes beginnen met een korte inleiding en een link naar `/?item=<id>`: daar staan de samenvatting, de lessen (te waarderen en te bewaren), het script en de vragenknop. Daaronder volgen de onderdelen met hun bronnen als link. Het item hangt onder de bron `Stroom Dagpodcast`, die uit staat, en is gearchiveerd. Daardoor komt het niet in de lijsten en nooit in het materiaal voor een volgende aflevering. De samenvatting en de lessen van een dagelijkse aflevering komen uit de gewone samenvatrij en staan er dus een paar minuten na de opname. Een losse aflevering brengt ze zelf mee in `script_meta`: `origin`, `intro`, `summary`, `lessons` (`title`, `body`) en per blok `start` (seconden), `sources` en `links`. Na het invoegen of wijzigen van zo'n rij:
+
+```bash
+docker exec stroom-api python -c "import asyncio; from core.db import async_session_maker as m; from services.podcast_page import publish; print(asyncio.run(publish(m, '<id>')))"
+```
+
 Een dag overslaan: `PUT /podcast-daily/days/<dag>` met `{"minutes": null}` haalt de geplande dag weg, maar de planner zet hem om 05:30 terug. Wil je een tijd geen podcast, zet dan `PODCAST_DAILY_AUTO` uit.
 
 Bij een mislukte aflevering komt er één melding. Probeer je daarna met de hand opnieuw en lukt het, dan komt er geen tweede melding.
