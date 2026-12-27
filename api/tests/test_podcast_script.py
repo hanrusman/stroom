@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import date
 
 import pytest
 
@@ -322,7 +323,7 @@ def test_block_messages_follow_the_form():
 async def test_a_quarter_is_three_stories_by_importance_and_a_tip():
     found = material(12)
     llm = FakeLLM(outline_json([([1, 2], 5), ([3], 3), ([4, 5], 2)], tip={"item": 6, "why": "Mooi getal."}))
-    result = await ps.write_script(llm, "test-model", found, 15, wpm=170)
+    result = await ps.write_script(llm, "test-model", found, 15, wpm=170, day=date(2026, 12, 28))
     meta = result["meta"]
     assert result["title"] == "Bril, visum en geheugen" and meta["outline_source"] == "model"
     assert all(model == "test-model" for model, _ in llm.calls) and meta["usage"]["calls"] == 5
@@ -331,6 +332,7 @@ async def test_a_quarter_is_three_stories_by_importance_and_a_tip():
     # Geen verhaal boven de 750 woorden, en verhaal 2 draagt niet meer dan 400 x 1,3. Dan wordt de aflevering korter.
     assert targets == [750, 520, 599, 153]
     lines = result["script"].splitlines()
+    assert lines[0] == "Ruben: Dit is Stroom, maandag achtentwintig december."
     assert lines[-1] == "Mirjam: Alles wat we noemden staat in Stroom, met de bron erbij. Tot morgen."
     assert {line.split(":")[0] for line in lines} == {"Mirjam", "Ruben"}
     assert meta["words"] == pd.word_count(pd.parse_script(result["script"])) and meta["notes"] == []

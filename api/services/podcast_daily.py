@@ -447,6 +447,16 @@ def render_error(exc):
     return "De opname is mislukt. Controleer de serverlogs en probeer opnieuw."
 
 
+async def publish_page(session_maker, job_id):
+    """De lessenpagina is extra: gaat dat mis, dan blijft de opname gewoon goed."""
+    from services import podcast_page
+
+    try:
+        await podcast_page.publish(session_maker, job_id)
+    except Exception:
+        log.exception("Lessenpagina voor dagpodcast %s mislukt", job_id)
+
+
 async def run_next(session_maker, client):
     """Eén opname tegelijk; een DB-transactie houdt het slot vast, ook over replica's heen."""
     global _paused_until
@@ -486,6 +496,7 @@ async def run_next(session_maker, client):
             result = await render_episode(session_maker, client, job)
             await update_job(session_maker, job["id"], status="ready",
                              finished_at=datetime.now(timezone.utc), **result)
+            await publish_page(session_maker, job["id"])
         except DailyLimit as exc:
             _paused_until = time.monotonic() + PAUSE_AFTER_LIMIT_SECONDS
             await update_job(session_maker, job["id"], status="queued",

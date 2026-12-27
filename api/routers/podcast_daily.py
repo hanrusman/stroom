@@ -15,6 +15,7 @@ from services import podcast_daily as pd
 from services import podcast_editor as editing
 from services import podcast_feed as feed
 from services import podcast_listener as listening
+from services import podcast_page as pages
 from services import podcast_plan as planner
 from services import podcast_script as ps
 from services.llm_service import LLMService
@@ -266,7 +267,7 @@ async def feed_link(sig: str = "", session=Depends(get_async_session)):
         SELECT id, day, title, script_meta, audio_seconds, finished_at FROM podcast_episodes
         WHERE status='ready' AND day <= :today ORDER BY day DESC
     """), {"today": planner.now().date()})).mappings().all()
-    return Response(feed.build(rows), media_type="application/rss+xml",
+    return Response(feed.build(rows, await pages.extras(session, rows)), media_type="application/rss+xml",
                     headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex"})
 
 

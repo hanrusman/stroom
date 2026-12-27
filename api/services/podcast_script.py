@@ -2,7 +2,7 @@
 
 De vorm is die van twee FD-podcasts. Het nieuwsblok volgt Dagkoers: drie verhalen,
 elk een gesprek tussen een presentator die vraagt en een redacteur die de stukken
-heeft gelezen, met een lengte naar belang. Zonder teasers en zonder begroeting.
+heeft gelezen, met een lengte naar belang. Zonder teasers; de aflevering begint en eindigt met één vaste zin.
 Een half uur en een uur voegen daar het deel uit Toegevoegde Waarde aan toe: één
 vraag die meerdere bronnen verbindt, door twee gelijkwaardige makers besproken.
 
@@ -18,6 +18,7 @@ import re
 import statistics
 import textwrap
 from dataclasses import dataclass, field
+from datetime import date
 from typing import List
 
 from sqlalchemy import text as sql
@@ -933,6 +934,12 @@ async def preview(llm, model, material, minutes, wpm=DEFAULT_WPM):
             "report": report, "usage": usage}
 
 
+def spoken_day(day):
+    weekdays = "maandag dinsdag woensdag donderdag vrijdag zaterdag zondag".split()
+    months = "januari februari maart april mei juni juli augustus september oktober november december".split()
+    return f"{weekdays[day.weekday()]} {numbers_to_words(str(day.day))} {months[day.month - 1]}"
+
+
 async def write_script(llm, model, material, minutes, wpm=DEFAULT_WPM, concurrency=2, day=None):
     """De hele keten. Geeft {"script", "title", "meta"}."""
     names = hosts()
@@ -947,8 +954,10 @@ async def write_script(llm, model, material, minutes, wpm=DEFAULT_WPM, concurren
             return await write_block(llm, model, block, order, names, usage)
 
     written = await asyncio.gather(*(one(block) for block in order))
+    # Heel kort begin en eind, buiten het model om.
+    opening = f"{names[1]}: Dit is Stroom, {spoken_day(day or date.today())}."
     closing = f"{names[0]}: Alles wat we noemden staat in Stroom, met de bron erbij. Tot morgen."
-    script = "\n".join([part[0] for part in written] + [closing])
+    script = "\n".join([opening] + [part[0] for part in written] + [closing])
     try:
         turns = pd.parse_script(script)
     except ValueError as exc:

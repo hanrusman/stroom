@@ -46,6 +46,7 @@ from routers import research as research_router
 from services import tips_service
 from services import podcast_converter
 from services import podcast_daily
+from services import podcast_page
 from services import podcast_plan
 from services import podcast_script
 from services import topic_lenses
@@ -2023,6 +2024,7 @@ from pipeline.articles import (
 
 
 _INBOX_SOURCE_NAME = "Inbox (handmatig)"
+_PODCAST_PAGE_SOURCE = podcast_page.SOURCE_NAME
 
 _SHORT_SUMMARY_SYSTEM = (
     "Je bent een curator van hoogwaardige content. Vat het artikel samen in het "
@@ -2224,7 +2226,7 @@ async def _summarize_single_item(item_id: str, llm_service, async_session_maker,
         # zelf over als het item al lessen heeft (idempotent bij retry).
         # Best-effort en los van de worker: de summary staat al, en een trage
         # distill mag de queue (en de worker-heartbeat) niet ophouden.
-        if ((is_article or source_name == _INBOX_SOURCE_NAME)
+        if ((is_article or source_name in (_INBOX_SOURCE_NAME, _PODCAST_PAGE_SOURCE))
                 and len(article_body) >= ARTICLE_MIN_BODY_FOR_LESSONS):
             _spawn_distill(item_id, summary, article_body, llm_service, async_session_maker)
 

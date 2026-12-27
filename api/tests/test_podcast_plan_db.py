@@ -17,10 +17,27 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from routers import podcast_daily as routes
 from services import podcast_daily as pd
+from services import podcast_page as page
 from services import podcast_plan as plan
 
 pytestmark = pytest.mark.db
 SCHEMA = "podcast_plan_test"
+# Alleen de kolommen die de lessenpagina gebruikt, met de echte typen.
+TABLES = """
+CREATE TYPE content_kind AS ENUM ('youtube', 'rss', 'podcast');
+CREATE TYPE item_format AS ENUM ('article', 'podcast', 'video', 'short');
+CREATE TYPE item_status AS ENUM ('new', 'archived');
+CREATE TYPE processing_status AS ENUM ('pending', 'summarize_queued', 'ready');
+CREATE TABLE sources(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), kind content_kind NOT NULL, name text NOT NULL,
+    url text NOT NULL, active boolean NOT NULL DEFAULT true, created_at timestamptz DEFAULT now());
+CREATE TABLE items(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_id uuid NOT NULL REFERENCES sources(id),
+    external_id text NOT NULL, type content_kind NOT NULL, format item_format, title text NOT NULL, author text,
+    media_url text, published_at timestamptz, duration_seconds int, transcript text, summary text, summary_model text,
+    summary_generated_at timestamptz, processing_status processing_status NOT NULL DEFAULT 'pending',
+    status item_status NOT NULL DEFAULT 'new', queued_at timestamptz, UNIQUE (source_id, external_id));
+CREATE TABLE lessons(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), item_id uuid NOT NULL REFERENCES items(id),
+    idx int NOT NULL, title text NOT NULL, body text NOT NULL, rating smallint, UNIQUE (item_id, idx));
+"""
 TODAY = date(2026, 12, 25)
 TOMORROW = date(2026, 12, 26)
 
@@ -44,6 +61,7 @@ async def db(monkeypatch, tmp_path):
         pytest.skip("STROOM_TEST_DB_URL not set")
     conn = await asyncpg.connect(urlunsplit(urlsplit(url)._replace(scheme="postgresql")))
     await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE; CREATE SCHEMA {SCHEMA}; SET search_path TO {SCHEMA};")
+    await conn.execute(TABLES)
     for migration in ("033-podcast-episodes.sql", "034-podcast-script.sql", "036-podcast-plan.sql"):
         await conn.execute((Path(__file__).resolve().parents[2] / "schema/migrations" / migration).read_text())
     await conn.close()
@@ -296,7 +314,7 @@ async def test_feed_lists_what_can_still_be_played(db, monkeypatch):
     assert [i.findtext("title") for i in items] == ["Kaas & brood (vrijdag 25 december)", "Kaas & brood (woensdag 23 december)",
                                                     "Kaas & brood (donderdag 10 december)"]
     first = items[0]
-    assert first.findtext("description") == "Kaas & brood <b>\n  Bron: Titel" and first.findtext(itunes + "duration") == "612"
+    assert first.findtext("description") == "<p><b>Kaas &amp; brood &lt;b&gt;</b></p><ul><li>Bron: Titel</li></ul>" and first.findtext(itunes + "duration") == "612"
     assert first.findtext("pubDate") == "Fri, 25 Dec 2026 05:40:00 +0000"
     assert first.find("enclosure").attrib == {"url": plan.audio_url(TODAY), "length": "3", "type": "audio/mpeg"}
     assert (await routes.feed_address())["url"] == plan.feed_url() == f"https://stroom.test/api/podcast-daily/link/feed.xml?sig={plan.sign_feed()}"
@@ -304,6 +322,95 @@ async def test_feed_lists_what_can_still_be_played(db, monkeypatch):
     with pytest.raises(HTTPException) as error:
         await routes.feed_address()
     assert error.value.status_code == 503
+
+
+async def set_meta(db, day, meta):
+    async with db() as session:
+        await session.execute(sql("UPDATE podcast_episodes SET script_meta=CAST(:m AS jsonb) WHERE day=:d"),
+                              {"m": json.dumps(meta), "d": day})
+        await session.commit()
+
+
+async def feed_item(db):
+    async with db() as session:
+        response = await routes.feed_link(sig=plan.sign_feed(), session=session)
+    return ET.fromstring(response.body).find("channel/item")
+
+
+async def test_handmade_episode_gets_a_lessons_page_and_shownotes(db, monkeypatch):
+    monkeypatch.setattr(plan, "now", lambda: datetime(2026, 12, 25, 7, 0))
+    await put(db, TODAY, status="ready", script="A: hallo", title="Wie bepaalt de tijd?", audio_seconds=2712.4)
+    job_id = str((await episode(db, TODAY))["id"])
+    pd.audio_path(job_id).write_bytes(b"mp3")
+    meta = {"origin": "handmatig", "intro": "Over klokken & macht.", "summary": "Een *eigen* samenvatting.",
+            "lessons": [{"title": "Tijd is een afspraak", "body": "Laboratoria leggen hem samen vast."}],
+            "blocks": [{"title": "Parijs", "start": 65, "sources": ["BIPM", "Boek"], "links": ["https://example.org/a?b=1&c=2"]},
+                       {"title": "Slot", "start": 3700}]}
+    await set_meta(db, TODAY, meta)
+    assert await page.publish(db, job_id)
+    async with db() as session:
+        row = (await session.execute(sql("""
+            SELECT i.*, i.processing_status::text AS state, i.status::text AS shelf, s.active, s.name AS source
+            FROM items i JOIN sources s ON s.id=i.source_id"""))).mappings().one()
+        assert (str(row["id"]), row["state"], row["shelf"], row["active"], row["source"]) == (
+            job_id, "ready", "archived", False, page.SOURCE_NAME)
+        assert (row["summary"], row["transcript"], row["duration_seconds"]) == ("Een *eigen* samenvatting.", "A: hallo", 2712)
+        assert row["media_url"] == f"https://stroom.test/api/podcast-daily/{job_id}/audio"      # zonder handtekening
+        await session.execute(sql("UPDATE lessons SET rating=1"))
+        await session.commit()
+    meta["lessons"][0]["body"] = "Beter gezegd."
+    await set_meta(db, TODAY, meta)
+    assert await page.publish(db, job_id)                       # verversen: geen dubbele, waardering blijft
+    async with db() as session:
+        assert [tuple(r) for r in await session.execute(sql("SELECT idx, body, rating FROM lessons"))] == [(1, "Beter gezegd.", 1)]
+        assert (await session.execute(sql("SELECT count(*) FROM sources"))).scalar() == 1
+    entry = await feed_item(db)
+    assert entry.findtext("title") == "Wie bepaalt de tijd?"
+    assert entry.findtext("description") == (
+        "<p>Over klokken &amp; macht.</p>"
+        f'<p><a href="https://stroom.test/?item={job_id}">Lessen bekijken en bewaren in Stroom</a></p>'
+        "<ul><li>Tijd is een afspraak</li></ul>"
+        '<p><b>1:05 Parijs</b></p><ul><li><a href="https://example.org/a?b=1&amp;c=2">BIPM</a></li><li>Boek</li></ul>'
+        "<p><b>1:01:40 Slot</b></p>")
+
+
+async def test_daily_episode_goes_through_the_summary_queue_and_links_its_sources(db, monkeypatch):
+    monkeypatch.setattr(plan, "now", lambda: datetime(2026, 12, 25, 7, 0))
+    await put(db, TODAY, status="ready", script="A: hallo", title="Nieuws")
+    job_id = str((await episode(db, TODAY))["id"])
+    pd.audio_path(job_id).write_bytes(b"mp3")
+    async with db() as session:
+        source = (await session.execute(sql("INSERT INTO sources(kind, name, url) VALUES ('rss', 'Wired', 'x') RETURNING id"))).scalar()
+        ids = [str((await session.execute(sql("""
+            INSERT INTO items(source_id, external_id, type, title, media_url) VALUES (:s, :u, 'rss', 'Stuk', :u) RETURNING id
+        """), {"s": source, "u": url})).scalar()) for url in ("https://wired.test/1", "javascript:alert(1)")]
+        await session.commit()
+    await set_meta(db, TODAY, {"blocks": [{"title": "Chips", "sources": ["Wired: Een", "Wired: Twee"], "item_ids": ids}]})
+    assert await page.publish(db, job_id)
+    async with db() as session:
+        found = (await session.execute(sql("SELECT processing_status::text, queued_at FROM items WHERE id::text=:i"), {"i": job_id})).one()
+        assert found[0] == "summarize_queued" and found[1]
+        await session.execute(sql("UPDATE items SET summary=:s, processing_status='ready' WHERE id::text=:i"), {
+            "i": job_id, "s": "## Kern\n\n- punt\n\nEen **gewone** alinea met ruim genoeg woorden om als inleiding van de aflevering te dienen."})
+        await session.commit()
+    assert await page.publish(db, job_id)
+    async with db() as session:                                 # nog eens publiceren wist de samenvatting niet
+        assert (await session.execute(sql("SELECT processing_status::text FROM items WHERE id::text=:i"), {"i": job_id})).scalar() == "ready"
+    notes = (await feed_item(db)).findtext("description")
+    assert notes.startswith("<p>Een gewone alinea met ruim genoeg") and f"/?item={job_id}" in notes
+    assert '<a href="https://wired.test/1">Wired: Een</a>' in notes and "<li>Wired: Twee</li>" in notes and "javascript" not in notes
+
+
+async def test_page_only_for_finished_episodes_and_never_breaks_a_recording(db, monkeypatch):
+    await put(db, TODAY, status="scripting")
+    job_id = (await episode(db, TODAY))["id"]
+    assert not await page.publish(db, job_id)
+
+    async def broken(*args):
+        raise RuntimeError("stuk")
+
+    monkeypatch.setattr(page, "publish", broken)
+    await pd.publish_page(db, job_id)
 
 
 def test_feed_and_listener_routes_are_not_swallowed_by_the_id_route():
