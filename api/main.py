@@ -2228,7 +2228,8 @@ async def _summarize_single_item(item_id: str, llm_service, async_session_maker,
         # distill mag de queue (en de worker-heartbeat) niet ophouden.
         if ((is_article or source_name in (_INBOX_SOURCE_NAME, _PODCAST_PAGE_SOURCE))
                 and len(article_body) >= ARTICLE_MIN_BODY_FOR_LESSONS):
-            _spawn_distill(item_id, summary, article_body, llm_service, async_session_maker)
+            _spawn_distill(item_id, summary, article_body, llm_service, async_session_maker,
+                           **(podcast_page.LESSONS if source_name == _PODCAST_PAGE_SOURCE else {}))
 
         return True
     except Exception as exc:
@@ -2250,12 +2251,12 @@ _distill_sem = asyncio.Semaphore(2)
 
 
 def _spawn_distill(item_id: str, summary: str, article_body: str,
-                   llm_service, async_session_maker) -> None:
+                   llm_service, async_session_maker, **options) -> None:
     async def _run():
         try:
             async with _distill_sem:
                 await _distill_lessons_for_item(item_id, summary, article_body,
-                                                llm_service, async_session_maker)
+                                                llm_service, async_session_maker, **options)
         except Exception as exc:
             print(f"[sum-worker] distill faalde voor {item_id}: {exc!r}", flush=True)
 
@@ -2265,13 +2266,16 @@ def _spawn_distill(item_id: str, summary: str, article_body: str,
 
 
 async def _distill_lessons_for_item(item_id: str, summary: str, article_body: str,
-                                     llm_service, async_session_maker) -> int:
+                                     llm_service, async_session_maker, *, system: str | None = None,
+                                     model: str = "stroom-bulk", max_chars: int = 18000) -> int:
     """Genereer kernlessen via LLM en sla ze op. Returnt aantal inserted.
+
+    `system`, `model` en `max_chars` zijn er voor bronnen met een eigen lessenopdracht.
 
     Idempotent: als het item al lessen heeft (bv. door een eerdere run) wordt
     niets gedaan — voorkomt duplicaten én behoudt eerder gegeven ratings.
     """
-    body_text = article_body.strip()[:18000]
+    body_text = article_body.strip()[:max_chars]
     if not body_text:
         return 0
     async with async_session_maker() as bg:
@@ -2280,7 +2284,7 @@ async def _distill_lessons_for_item(item_id: str, summary: str, article_body: st
         ).bindparams(i=item_id))).first()
         if existing and existing[0]:
             return 0
-    system = (
+    system = system or (
         "Je destilleert kernlessen uit een bron (artikel). "
         "Lever concrete, bruikbare lessen die de kern van het artikel vangen.\n\n"
         "Output: strikt JSON, vorm: {\"lessons\": [{\"title\": \"…\", \"body\": \"…\"}]}\n"
@@ -2290,7 +2294,7 @@ async def _distill_lessons_for_item(item_id: str, summary: str, article_body: st
     )
     # Geen denkstand: JSON, maar de lessen zelf zijn Nederlands proza.
     raw = await llm_service.call_llm(
-        "stroom-bulk",
+        model,
         [{"role": "system", "content": system},
          {"role": "user", "content": f"Samenvatting: {summary}\n\nArtikel tekst:\n{body_text}"}],
         temperature=0.4, response_format="json_object", timeout=DISTILL_TIMEOUT_SEC,

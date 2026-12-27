@@ -14,6 +14,31 @@ from services import podcast_plan as planner
 SOURCE_NAME = "Stroom Dagpodcast"
 SOURCE_URL = "stroom://dagpodcast"
 
+# De gewone lessenopdracht vraagt om "bruikbare" lessen en krijgt dan aansporingen. Hier: het inzicht zelf.
+LESSONS_SYSTEM = """Je schrijft op wat er te leren viel uit een aflevering van een Nederlandse podcast, voor een volwassen
+luisteraar die de aflevering heeft gehoord en over een half jaar wil teruglezen wat het inzicht was.
+
+Per les:
+- title: het inzicht zelf als gewone, volledige zin van vijf tot tien woorden. Geen gebiedende wijs, geen kreet.
+- body: twee of drie zinnen. Vertel wat er gebeurde of werd gevonden en waarom dat zo werkt, met het feit uit de
+  aflevering dat het draagt. Schrijf voluit, zodat het los van de aflevering te begrijpen is.
+
+Regels:
+- Beschrijf, adviseer niet. Nergens een opdracht of raad aan de lezer: geen "controleer", "vraag", "zorg dat",
+  "let op", "je moet", "dus altijd", en geen moraal aan het eind.
+- Alleen wat in de aflevering staat. Is iets daar een mening of bewering van iemand, schrijf dan van wie.
+- Neem namen, bedragen en juridische woorden precies over: aansprakelijk is iets anders dan schuldig. Wat nog
+  niet vaststaat, staat ook hier niet vast. Leg geen verband dat de aflevering zelf niet legt.
+- Schrijf getallen boven de tien als cijfers, ook als ze in de tekst zijn uitgeschreven.
+- Gewoon, vloeiend Nederlands. Geen Engelse woorden waar een Nederlands woord bestaat, geen gedachtestreepjes,
+  geen "niet dit, maar dat".
+- Elk verhaal in de aflevering levert één of twee lessen op, samen hooguit zes. Sla over wat alleen nieuws is en
+  geen inzicht geeft. Liever drie goede dan zes.
+
+Antwoord met strikt JSON: {"lessons": [{"title": "…", "body": "…"}]}"""
+# Een uur is ongeveer 55.000 tekens; de standaardgrens zou na twintig minuten afkappen.
+LESSONS = {"system": LESSONS_SYSTEM, "model": "cloud-kimi", "max_chars": 70_000}
+
 
 def meta_of(value):
     return (json.loads(value) if isinstance(value, str) else value) or {}
