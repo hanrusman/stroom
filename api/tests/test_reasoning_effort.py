@@ -17,7 +17,7 @@ from services.quality_service import QualityService  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
-LOKAAL = ["stroom-bulk", "lokaal-klein", "lokaal-midden", "lokaal-groot"]
+LOKAAL = ["stroom-bulk", "lokaal-muse"]
 MESSAGES = [{"role": "user", "content": "hoi"}]
 
 
@@ -43,7 +43,7 @@ async def test_denkstand_gaat_mee_bij_een_lokaal_model(model):
     assert proxy.payloads[0]["reasoning_effort"] == "none"
 
 
-@pytest.mark.parametrize("model", ["cloud-kimi", "stroom-deep", "cloud-nieuw-model"])
+@pytest.mark.parametrize("model", ["cloud-kimi", "cloud-deepseek", "cloud-nieuw-model"])
 async def test_denkstand_gaat_niet_mee_bij_een_cloud_model(model):
     proxy = _Proxy()
     await proxy.service().call_llm(model, MESSAGES, reasoning_effort="none")

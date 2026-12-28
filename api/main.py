@@ -1158,7 +1158,7 @@ async def admin_cron_digest_status(window: DigestWindow = Query("daily"),
 
 @app.post("/huygens/{slug}/digest", response_model=TopicDigest)
 async def regenerate_topic_digest(slug: str, background_tasks: BackgroundTasks,
-                                  model: DigestModel = Query("opus"),
+                                  model: DigestModel = Query("cloud-kimi"),
                                   window: DigestWindow = Query("daily"),
                                   session=Depends(get_async_session)):
     resolve_model(model)  # uitgefaseerd → 400 vóór er iets in de wachtrij gaat
@@ -3027,7 +3027,7 @@ async def _cron_pick_articles_for_summary(session, *,
     return ids
 
 
-async def _cron_kick_topic_digests(session, *, model: "DigestModel" = "opus",
+async def _cron_kick_topic_digests(session, *, model: "DigestModel" = "cloud-kimi",
                                    window: str = "daily",
                                    min_age_hours: Optional[float] = None) -> int:
     """For every topic, mark its digest as is_generating and kick a bg task.
@@ -3276,7 +3276,7 @@ async def admin_queue_restart(session=Depends(get_async_session), user=Depends(r
 
 @app.post("/admin/cron/digest-topics")
 async def admin_cron_digest_topics(window: DigestWindow = Query("daily"),
-                                   model: DigestModel = Query("opus"),
+                                   model: DigestModel = Query("cloud-kimi"),
                                    session=Depends(get_async_session)):
     started = await _cron_kick_topic_digests(session, model=model, window=window)
     return {"ok": True, "digests_started": started, "window": window, "model": model}

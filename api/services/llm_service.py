@@ -264,4 +264,4 @@ class LLMService:
         ]
 
         # Use streaming call instead of regular call (P2)
-        return self.call_llm_stream("stroom-deep", prompt)
+        return self.call_llm_stream("cloud-kimi", prompt)

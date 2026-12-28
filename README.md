@@ -131,8 +131,9 @@ for the full list. The minimum you need to set:
 | `STROOM_ALLOWED_ORIGINS` | Comma-separated extra CORS origins. |
 | `OLLAMA_BASE_URL` | Where the LiteLLM proxy can reach Ollama. |
 
-For local AI calls you'll also want one or more of `ANTHROPIC_API_KEY`,
-`GEMINI_API_KEY`, and whichever model aliases you wire into `litellm/config.yaml`.
+Stroom asks LiteLLM for the aliases in `litellm/config.yaml`: `stroom-bulk`,
+`stroom-embed`, `cloud-kimi`, `cloud-gemma` and `cloud-deepseek`. Keep the names and
+point them at the models you have.
 
 ## Dependency updates
 

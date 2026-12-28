@@ -4,12 +4,11 @@ import { Select } from 'stroom-ds';
 export const WithOptions = () => (
   <div className="w-72">
     <Select
-      defaultValue="stroom-deep"
+      defaultValue="cloud-kimi"
       options={[
         { value: 'stroom-bulk', label: 'Stroom Bulk' },
-        { value: 'stroom-deep', label: 'Stroom Deep' },
-        { value: 'stroom-sonnet', label: 'Stroom Sonnet' },
         { value: 'cloud-kimi', label: 'Cloud Kimi' },
+        { value: 'cloud-deepseek', label: 'Cloud DeepSeek' },
       ]}
     />
   </div>

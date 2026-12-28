@@ -379,19 +379,19 @@ export async function fetchTopicDigest(slug: string, window: DigestWindow = 'dai
 export type { DigestModel, ModelAction } from './admin_model_constants';
 import type { DigestModel } from './admin_model_constants';
 
-export async function regenerateTopicDigest(slug: string, model: DigestModel = 'opus', window: DigestWindow = 'daily'): Promise<TopicDigest> {
+export async function regenerateTopicDigest(slug: string, model: DigestModel = 'cloud-kimi', window: DigestWindow = 'daily'): Promise<TopicDigest> {
   const r = await apiFetch(`/api/huygens/${slug}/digest?model=${model}&window=${window}`, { method: 'POST' });
   return r.json();
 }
 
 // --- Lessons: distill / expand / digest ---
 
-export async function distillMoreLessons(itemId: string, model: DigestModel = 'opus'): Promise<Lesson[]> {
+export async function distillMoreLessons(itemId: string, model: DigestModel = 'cloud-kimi'): Promise<Lesson[]> {
   const r = await apiFetch(`/api/huygens/items/${itemId}/lessons/distill?model=${model}`, { method: 'POST' });
   return r.json();
 }
 
-export async function expandLesson(lessonId: string, model: DigestModel = 'opus', force = false): Promise<Lesson> {
+export async function expandLesson(lessonId: string, model: DigestModel = 'cloud-kimi', force = false): Promise<Lesson> {
   const p = new URLSearchParams({ model });
   if (force) p.set('force', 'true');
   const r = await apiFetch(`/api/lessons/${lessonId}/expand?${p.toString()}`, { method: 'POST' });
@@ -421,7 +421,7 @@ export async function fetchLessonsDigest(window: DigestWindow = 'weekly', filter
   }
 }
 
-export async function regenerateLessonsDigest(model: DigestModel = 'opus', window: DigestWindow = 'weekly', filter: LessonsDigestFilter = 'useful'): Promise<LessonsDigest> {
+export async function regenerateLessonsDigest(model: DigestModel = 'cloud-kimi', window: DigestWindow = 'weekly', filter: LessonsDigestFilter = 'useful'): Promise<LessonsDigest> {
   const r = await apiFetch(`/api/lessons/digest?model=${model}&window=${window}&filter=${filter}`, { method: 'POST' });
   return r.json();
 }

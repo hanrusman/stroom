@@ -137,7 +137,7 @@ async def test_a_day_goes_from_plan_to_script_to_recording(db):
     async with db() as session:
         planned = await routes.plan(DAY, routes.PlanRequest(minutes=15), session)
         assert (planned["status"], planned["minutes"], planned["day"]) == ("planned", 15, DAY.isoformat())
-        await session.execute(sql("INSERT INTO app_settings VALUES ('model_defaults', '{\"podcast_script\": \"cloud-muse-spark\"}', now())"))
+        await session.execute(sql("INSERT INTO app_settings VALUES ('model_defaults', '{\"podcast_script\": \"cloud-deepseek\"}', now())"))
         await session.commit()
     llm = FakeLLM(outline_json([([1, 2], 4), ([3], 3), ([4, 5], 2)], tip={"item": 6, "why": "Mooi getal."}))
     assert await ps.run_next(db, llm) is False                       # een plan alleen start nog niets
@@ -147,8 +147,8 @@ async def test_a_day_goes_from_plan_to_script_to_recording(db):
     assert error.value.status_code == 409
     assert await ps.run_next(db, llm) is True
     done = await row(db)
-    assert (done["status"], done["script_model"], done["title"]) == ("queued", "cloud-muse-spark", "Bril, visum en geheugen")
-    assert all(model == "cloud-muse-spark" for model, _ in llm.calls)
+    assert (done["status"], done["script_model"], done["title"]) == ("queued", "cloud-deepseek", "Bril, visum en geheugen")
+    assert all(model == "cloud-deepseek" for model, _ in llm.calls)
     assert done["voices"] == {"Mirjam": "Leda", "Ruben": "Puck"} and done["model"] == "gemini-3.8-flash-tts"
     turns = pd.parse_script(done["script"])
     assert done["words"] == pd.word_count(turns) and done["chunks_total"] == len(pd.chunk(turns)) >= 5
@@ -170,7 +170,7 @@ async def test_a_day_goes_from_plan_to_script_to_recording(db):
     # Het gemeten tempo van deze opname stuurt het volgende script.
     async with db() as session:
         assert round(await ps.measured_wpm(session)) in range(175, 185)
-        assert await ps.default_model(session) == "cloud-muse-spark"
+        assert await ps.default_model(session) == "cloud-deepseek"
     # Opnieuw schrijven vervangt script en opname.
     assert (await request(db, minutes=30, model="cloud-kimi"))["status"] == "scripting"
     assert await ps.run_next(db, FakeLLM(outline_json([([1], 3), ([2], 3), ([3], 3)], theme=[1, 4, 5]))) is True

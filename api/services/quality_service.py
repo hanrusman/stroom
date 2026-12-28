@@ -11,7 +11,7 @@ from services.llm_service import LLMService
 from pipeline.digest_model_map import resolve_model
 
 
-QUALITY_LLM_MODEL = "cloud-gpt-120b"
+QUALITY_LLM_MODEL = "cloud-gemma"
 QUALITY_LLM_TIMEOUT_SEC = 60.0
 CENTROID_PATH = Path("/data/centroid.npz")
 # Cosine(query, centroid) -> 1-10 lineair via clip((sim-LOW)/(HIGH-LOW),0,1)*9+1.
@@ -120,7 +120,7 @@ class QualityService:
 
     async def score_quality(self, llm_service: LLMService, text: str, title: str | None,
                             model: str | None = None) -> int | None:
-        """`model` is een Stroom-modelnaam (qwen/sonnet/opus/cloud-kimi/...)
+        """`model` is een Stroom-modelnaam (qwen/muse/cloud-kimi/...)
         of None om de default `cloud-kimi` te gebruiken. Wordt via
         resolve_model() naar de echte LiteLLM-alias vertaald."""
         resolved = resolve_model(model or QUALITY_LLM_MODEL)

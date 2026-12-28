@@ -250,7 +250,7 @@ def _next_idx(rows: list[tuple]) -> int:
 @router.post("/huygens/items/{item_id}/lessons/distill", response_model=List[LessonRead])
 async def distill_more_lessons(item_id: str,
                                request: Request,
-                               model: DigestModel = Query("opus"),
+                               model: DigestModel = Query("cloud-kimi"),
                                session=Depends(get_async_session),
                                user=Depends(require_user)):
     """Genereer extra kernlessen uit transcript (of summary als geen transcript). LLM mag 0 teruggeven."""
@@ -329,7 +329,7 @@ async def distill_more_lessons(item_id: str,
 @router.post("/lessons/{lesson_id}/expand", response_model=LessonRead)
 async def expand_lesson(lesson_id: str,
                         request: Request,
-                        model: DigestModel = Query("opus"),
+                        model: DigestModel = Query("cloud-kimi"),
                         force: bool = Query(False, description="Hergenereer ook als er al een expansion is"),
                         session=Depends(get_async_session),
                         user=Depends(require_user)):
@@ -517,7 +517,7 @@ async def _run_lessons_digest_generation(window_hours: int, rating: int, model_a
 
 @router.post("/lessons/digest", response_model=LessonsDigest)
 async def regenerate_lessons_digest(background_tasks: BackgroundTasks,
-                                    model: DigestModel = Query("opus"),
+                                    model: DigestModel = Query("cloud-kimi"),
                                     window: DigestWindow = Query("weekly"),
                                     filter: LessonsDigestFilter = Query("useful"),
                                     session=Depends(get_async_session),

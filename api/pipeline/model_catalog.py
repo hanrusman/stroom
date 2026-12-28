@@ -7,7 +7,7 @@ nieuw model is daarmee één edit in die config — geen code-edit hier meer.
 
 Wat hier blijft is wat alleen Stroom weet:
 - de Stroom-naam ↔ LiteLLM-alias-vertaling (in app_settings/DB staan namen als
-  'qwen' en 'opus', niet de alias);
+  'qwen' en 'muse', niet de alias);
 - de categorie (lokaal/embed) en welke modellen krediet-/quota-gevoelig zijn.
 Onbekende aliassen zijn per conventie cloud, met de alias als Stroom-naam.
 """
@@ -20,8 +20,8 @@ class CatalogEntry:
     name: str          # Stroom-naam (wat in app_settings/DB staat)
     litellm: str       # LiteLLM-alias (wat de proxy serveert)
     category: str      # 'local' | 'cloud' | 'embed'
-    # Krediet-/quota-gevoelig: kan tijdelijk falen (bv. Anthropic-credit op,
-    # Gemini-quota bereikt). De UI mag deze markeren en de status live pollen.
+    # Krediet-/quota-gevoelig: kan tijdelijk falen. De UI mag deze markeren en de
+    # status live pollen. Nu nergens aan; bedoeld voor een model met eigen sleutel.
     flaky: bool = False
 
 
@@ -29,26 +29,54 @@ MODEL_CATALOG = [
     # Stroom-naam ≠ alias → vertaling nodig. Cloud-modellen via Ollama Turbo
     # gebruiken hun alias als naam en hoeven hier niet te staan.
     CatalogEntry("qwen", "stroom-bulk", "local"),
-    # Zelfde lokale Qwen4 met een vaste maat; stroom-bulk kiest zelf op lengte.
-    # Naam = alias, maar ze staan hier omdat een onbekende alias als cloud telt.
-    CatalogEntry("lokaal-klein", "lokaal-klein", "local"),
-    CatalogEntry("lokaal-midden", "lokaal-midden", "local"),
-    CatalogEntry("lokaal-groot", "lokaal-groot", "local"),
-    CatalogEntry("sonnet", "stroom-sonnet", "cloud", flaky=True),
-    CatalogEntry("opus", "stroom-deep", "cloud", flaky=True),
-    CatalogEntry("long", "stroom-long-context", "cloud", flaky=True),
+    # Muse Glimmer, het tweede model op dezelfde host. Staat hier omdat een
+    # onbekende alias als cloud telt.
+    CatalogEntry("muse", "lokaal-muse", "local"),
     # Embeddings — nooit in de chat-/digest-keuze tonen
     CatalogEntry("stroom-embed", "stroom-embed", "embed"),
 ]
 
-# Uitgefaseerde namen → opvolger. De alias bestaat in LiteLLM nog (scripts breken
-# niet), maar wijst naar een ander model dan de naam belooft. Stroom weigert ze
-# daarom in een verzoek en zet een opgeslagen keuze om naar de opvolger (zie
-# digest_model_map). Bewust hier en niet in de LiteLLM-config: deze regel moet ook
-# gelden als LiteLLM even niet antwoordt.
+# Uitgefaseerde namen → opvolger. Stroom weigert ze in een verzoek en zet een
+# opgeslagen keuze om naar de opvolger (zie digest_model_map). Bewust hier en niet
+# in de LiteLLM-config: deze regel moet ook gelden als LiteLLM even niet antwoordt,
+# en ook als LiteLLM de alias al niet meer kent.
+#
+# Op 2026-12-28 teruggebracht naar vijf chatmodellen: qwen, muse, cloud-kimi,
+# cloud-gemma en cloud-deepseek. Een opvolger staat nooit zelf in deze lijst, en
+# een lokale naam gaat altijd naar een lokale opvolger.
 RETIRED: Dict[str, str] = {
-    # qwen3.5:397b geretireerd 2026-09-25; de alias wijst nu naar Kimi K2.7 Code.
-    "cloud-qwen-coder": "cloud-kimi-code",
+    # Anthropic en Gemini via de API: de Anthropic-sleutel was ongeldig, waardoor
+    # Kimi al stil onder deze namen antwoordde.
+    "sonnet": "cloud-kimi",
+    "stroom-sonnet": "cloud-kimi",
+    "opus": "cloud-kimi",
+    "stroom-deep": "cloud-kimi",
+    "long": "cloud-kimi",
+    "stroom-long-context": "cloud-kimi",
+    # Sinds 2026-12-24 is er bij de host nog maar één maat Qwen.
+    "lokaal-klein": "qwen",
+    "lokaal-midden": "qwen",
+    "lokaal-groot": "qwen",
+    # Ollama Cloud: nauwelijks gebruikt of overbodig naast de drie die blijven.
+    "cloud-kimi-pro": "cloud-kimi",
+    "cloud-kimi-code": "cloud-kimi",
+    "cloud-qwen-coder": "cloud-kimi",
+    "cloud-minimax": "cloud-kimi",
+    "cloud-muse-spark": "cloud-kimi",
+    "cloud-nemotron": "cloud-kimi",
+    "cloud-beam": "cloud-kimi",
+    "cloud-glm": "cloud-deepseek",
+    "cloud-mistral": "cloud-deepseek",
+    "cloud-mistral-4": "cloud-deepseek",
+    "cloud-gpt-120b": "cloud-gemma",
+    "cloud-gpt-20b": "cloud-gemma",
+    # Mistral rechtstreeks, proef van 2026-11-24.
+    "mistral-large": "cloud-kimi",
+    "mistral-large-2512": "cloud-kimi",
+    "mistral-medium": "cloud-kimi",
+    "mistral-small": "cloud-gemma",
+    "ministral-14b": "cloud-gemma",
+    "ministral-8b": "cloud-gemma",
 }
 
 BY_NAME: Dict[str, CatalogEntry] = {e.name: e for e in MODEL_CATALOG}

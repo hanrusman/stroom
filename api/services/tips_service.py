@@ -51,7 +51,7 @@ VERIFY_BATCH = 40
 # een proefbatch van 40 werken ging met 3000 alles op aan nadenken (finish
 # 'length', geen JSON); een tweede keer was 1155 genoeg. Het antwoord zelf is
 # klein: alleen de uitzonderingen (drop/fix).
-VERIFY_MAX_TOKENS = 8192
+VERIFY_MAX_TOKENS = 16384
 MIN_VERIFY_SCORE = 2
 
 _sem = asyncio.Semaphore(MAX_CONCURRENCY)
@@ -89,10 +89,10 @@ def tips_model() -> str:
 def verify_model() -> str:
     """Modelnaam voor het verifiëren van werken.
 
-    Bewust een andere familie dan de extractie. `cloud-mistral` (Large 3) is op
-    2026-11-16 uit LiteLLM gehaald; tot 2026-12-17 gaf elke verificatie daardoor
-    een 400 en werd de batch stil overgeslagen."""
-    return os.environ.get("TIPS_VERIFY_MODEL", "cloud-mistral-4")
+    Bewust een andere familie dan de extractie. Let op bij het weghalen van een
+    alias uit LiteLLM: van 2026-11-16 tot 2026-12-17 stond hier een naam die niet
+    meer bestond, en werd elke batch stil overgeslagen."""
+    return os.environ.get("TIPS_VERIFY_MODEL", "cloud-deepseek")
 
 
 def max_items_default() -> int:
