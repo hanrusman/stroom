@@ -94,6 +94,7 @@ def test_number_words(number, words):
     ("Ruim 1.250.000 mensen.", "Ruim één miljoen tweehonderdvijftigduizend mensen."),
     ("Claude 4.7 en GPT-5.", "Claude vier punt zeven en GPT-vijf."),
     ("Een foutmarge van 0,05.", "Een foutmarge van nul komma nul vijf."),
+    ("Rond 08.00 uur, om 14:30 en om 1:05 uur.", "Rond acht uur, om veertien uur dertig en om één uur vijf."),
     ("Kimi K2.6 en GPT-4o blijven staan.", "Kimi K2.6 en GPT-4o blijven staan."),
 ])
 def test_numbers_to_words(text, spoken):
