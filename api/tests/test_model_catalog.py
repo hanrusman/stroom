@@ -88,6 +88,8 @@ class TestUitgefaseerd:
         assert resolve_model("muse") == "lokaal-muse"
         # Cloud-namen staan niet in de catalogus maar moeten gewoon werken.
         assert resolve_model("cloud-kimi") == "cloud-kimi"
+        for name in ("cloud-glm", "cloud-mistral-4", "cloud-inkling"):
+            assert resolve_model(name) == name
         assert resolve_model("cloud-nieuw") == "cloud-nieuw"
 
     def test_opgeslagen_keuze_gaat_naar_opvolger(self):
@@ -98,7 +100,7 @@ class TestUitgefaseerd:
 
     def test_opvolgers_bestaan_en_zijn_zelf_niet_uitgefaseerd(self):
         from pipeline.model_catalog import RETIRED
-        assert set(RETIRED.values()) <= {"qwen", "muse", "cloud-kimi", "cloud-gemma", "cloud-deepseek"}
+        assert set(RETIRED.values()) <= {"qwen", "muse", "cloud-kimi", "cloud-gemma", "cloud-mistral-4"}
         assert not set(RETIRED.values()) & set(RETIRED)
 
     def test_een_lokale_naam_blijft_lokaal(self):

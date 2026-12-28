@@ -41,9 +41,10 @@ MODEL_CATALOG = [
 # in de LiteLLM-config: deze regel moet ook gelden als LiteLLM even niet antwoordt,
 # en ook als LiteLLM de alias al niet meer kent.
 #
-# Op 2026-12-28 teruggebracht naar vijf chatmodellen: qwen, muse, cloud-kimi,
-# cloud-gemma en cloud-deepseek. Een opvolger staat nooit zelf in deze lijst, en
-# een lokale naam gaat altijd naar een lokale opvolger.
+# Op 2026-12-28 teruggebracht naar acht chatmodellen: qwen, muse, cloud-kimi,
+# cloud-gemma, cloud-deepseek, cloud-glm, cloud-mistral-4 en cloud-inkling. Een
+# opvolger staat nooit zelf in deze lijst, en een lokale naam gaat altijd naar een
+# lokale opvolger.
 RETIRED: Dict[str, str] = {
     # Anthropic en Gemini via de API: de Anthropic-sleutel was ongeldig, waardoor
     # Kimi al stil onder deze namen antwoordde.
@@ -57,7 +58,7 @@ RETIRED: Dict[str, str] = {
     "lokaal-klein": "qwen",
     "lokaal-midden": "qwen",
     "lokaal-groot": "qwen",
-    # Ollama Cloud: nauwelijks gebruikt of overbodig naast de drie die blijven.
+    # Ollama Cloud: nauwelijks gebruikt of overbodig naast de zes die blijven.
     "cloud-kimi-pro": "cloud-kimi",
     "cloud-kimi-code": "cloud-kimi",
     "cloud-qwen-coder": "cloud-kimi",
@@ -65,9 +66,7 @@ RETIRED: Dict[str, str] = {
     "cloud-muse-spark": "cloud-kimi",
     "cloud-nemotron": "cloud-kimi",
     "cloud-beam": "cloud-kimi",
-    "cloud-glm": "cloud-deepseek",
-    "cloud-mistral": "cloud-deepseek",
-    "cloud-mistral-4": "cloud-deepseek",
+    "cloud-mistral": "cloud-mistral-4",
     "cloud-gpt-120b": "cloud-gemma",
     "cloud-gpt-20b": "cloud-gemma",
     # Mistral rechtstreeks, proef van 2026-11-24.
