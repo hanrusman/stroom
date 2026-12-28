@@ -103,8 +103,9 @@ def clean_tips(data: object) -> list[dict]:
             strength = "weak"
         title = _s(raw_title, 300)
         key = title_key(title)
-        # Lengte op `norm`: de titel "Zes" heeft als sleutel "6" en is wel een titel.
-        if len(norm(title)) < 2 or key.startswith(BAD_TITLE_PREFIXES):
+        # Te kort alleen als sleutel én titel dat zijn: "Zes" heeft sleutel "6", en
+        # "Eén X" houdt van de titel alleen "x" over.
+        if max(len(key), len(norm(title))) < 2 or key.startswith(BAD_TITLE_PREFIXES):
             continue
         tips.append(
             {

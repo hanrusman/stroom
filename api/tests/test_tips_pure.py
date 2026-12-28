@@ -286,6 +286,7 @@ def test_title_key_een_zonder_accent_ongewijzigd(title, key):
 @pytest.mark.parametrize(("title", "kept"), [
     ("Zes", True), ("Acht", True), ("Negen", True), ("Seven", True), ("\u00c9\u00e9n", True),
     ("Tien", True), ("10", True), ("X", False), ("6", False), ("De X", False),
+    ("E\u00e9n X", True), ("E\u00e9n 9", True), ("Een", True), ("The One", True),
 ])
 def test_clean_tips_lengte_op_titel(title, kept):
     assert bool(clean_tips({"tips": [{"title": title, "category": "book"}]})) is kept
