@@ -24,7 +24,7 @@ from typing import Any, Optional
 from services import research_service as rs
 from services.research_prompts import MOMENT_SYSTEM
 
-MOMENT_MODELS = rs._models("RESEARCH_MOMENT_MODELS", "cloud-gemma,cloud-gpt-120b")
+MOMENT_MODELS = rs._models("RESEARCH_MOMENT_MODELS", "cloud-gemma,cloud-deepseek")
 BLOCK_SECS = 30.0
 MAX_TRANSCRIPT_CHARS = 180_000   # ~45k tokens; langere afleveringen worden afgekapt
 EXACT_WINDOW = 6

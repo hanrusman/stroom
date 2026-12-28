@@ -28,7 +28,6 @@ def resolve_model(name: str) -> str:
     """
     if name in RETIRED:
         raise RetiredModelError(
-            f"Model '{name}' is uitgefaseerd: de alias wijst niet meer naar het model "
-            f"dat de naam belooft. Kies '{RETIRED[name]}' of een ander model."
+            f"Model '{name}' is uitgefaseerd. Kies '{RETIRED[name]}' of een ander model."
         )
     return DIGEST_MODEL_TO_LITELLM.get(name, name)

@@ -63,15 +63,10 @@ class TestParseModelInfo:
 class TestNaamvertaling:
     def test_stroom_namen_voor_eigen_aliassen(self):
         assert stroom_name_for_alias("stroom-bulk") == "qwen"
-        assert stroom_name_for_alias("stroom-deep") == "opus"
+        assert stroom_name_for_alias("lokaal-muse") == "muse"
 
     def test_cloud_alias_is_zijn_eigen_naam(self):
-        assert stroom_name_for_alias("cloud-mistral") == "cloud-mistral"
-
-    def test_lokale_maten_houden_hun_alias_als_naam(self):
-        from pipeline.digest_model_map import resolve_model
-        for alias in ("lokaal-klein", "lokaal-midden", "lokaal-groot"):
-            assert stroom_name_for_alias(alias) == alias == resolve_model(alias)
+        assert stroom_name_for_alias("cloud-nieuw") == "cloud-nieuw"
 
     def test_embeddings_herkend(self):
         assert is_embedding_alias("stroom-embed")
@@ -80,39 +75,69 @@ class TestNaamvertaling:
 
 
 class TestUitgefaseerd:
-    """cloud-qwen-coder wijst in LiteLLM naar Kimi: nooit stil gebruiken."""
+    """Vervallen namen: weigeren in een verzoek, omzetten in een opgeslagen keuze."""
 
     def test_resolve_weigert_met_opvolger_in_de_melding(self):
         from pipeline.digest_model_map import RetiredModelError, resolve_model
-        with pytest.raises(RetiredModelError, match="cloud-kimi-code"):
+        with pytest.raises(RetiredModelError, match="cloud-kimi"):
             resolve_model("cloud-qwen-coder")
 
     def test_resolve_laat_gewone_namen_door(self):
         from pipeline.digest_model_map import resolve_model
         assert resolve_model("qwen") == "stroom-bulk"
-        assert resolve_model("opus") == "stroom-deep"
+        assert resolve_model("muse") == "lokaal-muse"
         # Cloud-namen staan niet in de catalogus maar moeten gewoon werken.
         assert resolve_model("cloud-kimi") == "cloud-kimi"
-        assert resolve_model("cloud-mistral") == "cloud-mistral"
+        assert resolve_model("cloud-nieuw") == "cloud-nieuw"
 
     def test_opgeslagen_keuze_gaat_naar_opvolger(self):
         from pipeline.digest_model_map import replace_retired
-        assert replace_retired("cloud-qwen-coder") == "cloud-kimi-code"
-        assert replace_retired("opus") == "opus"
+        assert replace_retired("cloud-minimax") == "cloud-kimi"
+        assert replace_retired("opus") == "cloud-kimi"
+        assert replace_retired("qwen") == "qwen"
+
+    def test_opvolgers_bestaan_en_zijn_zelf_niet_uitgefaseerd(self):
+        from pipeline.model_catalog import RETIRED
+        assert set(RETIRED.values()) <= {"qwen", "muse", "cloud-kimi", "cloud-gemma", "cloud-deepseek"}
+        assert not set(RETIRED.values()) & set(RETIRED)
+
+    def test_een_lokale_naam_blijft_lokaal(self):
+        from pipeline.digest_model_map import resolve_model
+        from pipeline.model_catalog import RETIRED, is_local_alias
+        for old, new in RETIRED.items():
+            if old.startswith("lokaal-"):
+                assert is_local_alias(resolve_model(new)), old
+
+    def test_geen_standaard_in_de_code_is_uitgefaseerd(self):
+        """Een verwijderde alias geeft in LiteLLM een fout, soms zonder dat iemand
+        het ziet (de tips-controle lag zo een maand stil)."""
+        from pipeline.model_catalog import RETIRED
+        from routers.settings import DEFAULTS
+        from services import (decision_scorer, quality_service, research_moments,
+                              research_service, tips_service)
+        used = {*DEFAULTS.model_dump().values(), decision_scorer.PROFILE_MODEL,
+                quality_service.QUALITY_LLM_MODEL, *research_moments.MOMENT_MODELS,
+                *research_service.PLAN_MODELS, *research_service.SCREEN_MODELS,
+                *research_service.EXTRACT_MODELS, *research_service.WRITE_MODELS,
+                *research_service.CRITIQUE_MODELS, *research_service.ASK_MODELS,
+                tips_service.tips_model(), tips_service.verify_model()}
+        assert not used & set(RETIRED)
 
 
-async def test_modellijst_toont_lokale_maten_als_lokaal(monkeypatch):
-    """GET /admin/models: lokaal-* hoort niet als cloud in de keuze te staan."""
+async def test_modellijst_lokaal_en_uitgefaseerd(monkeypatch):
+    """GET /admin/models: muse is lokaal, en een uitgefaseerde naam die LiteLLM
+    nog serveert is niet kiesbaar."""
     from routers import settings as settings_router
 
     monkeypatch.setattr(settings_router, "_health_cache", {"ts": 0.0, "status": {}})
-    payload = {"data": [_dep("stroom-bulk"), _dep("lokaal-groot"),
-                        _dep("lokaal-klein", hidden=True), _dep("cloud-kimi")]}
+    payload = {"data": [_dep("stroom-bulk"), _dep("lokaal-muse"),
+                        _dep("lokaal-groot"), _dep("stroom-deep"), _dep("cloud-kimi")]}
     async with httpx.AsyncClient(transport=httpx.MockTransport(
             lambda request: httpx.Response(200, json=payload))) as client:
         state = SimpleNamespace(http_client=client, llm_client=client)
         models = await settings_router.list_models(
             SimpleNamespace(app=SimpleNamespace(state=state)), user=None)
     assert [(m.name, m.category, m.hidden) for m in models] == [
-        ("qwen", "local", False), ("lokaal-groot", "local", False),
-        ("lokaal-klein", "local", True), ("cloud-kimi", "cloud", False)]
+        ("qwen", "local", False), ("muse", "local", False),
+        ("lokaal-groot", "cloud", True), ("stroom-deep", "cloud", True),
+        ("cloud-kimi", "cloud", False)]

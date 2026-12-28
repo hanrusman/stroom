@@ -9,20 +9,22 @@ model_list:
       model: ollama/nomic-embed-text
       api_base: os.environ/OLLAMA_BASE_URL
 
-  - model_name: stroom-sonnet
+  # Stroom's defaults use the three aliases below. They run on Ollama Cloud
+  # through an Ollama that is signed in; point them at any model you like.
+  - model_name: cloud-kimi        # digests, scripts, dossiers
     litellm_params:
-      model: claude-sonnet-4-6
-      api_key: os.environ/ANTHROPIC_API_KEY
+      model: ollama_chat/kimi-k2.6:cloud
+      api_base: os.environ/OLLAMA_BASE_URL
 
-  - model_name: stroom-deep
+  - model_name: cloud-gemma       # tips, quality score, screening
     litellm_params:
-      model: claude-opus-4-7
-      api_key: os.environ/ANTHROPIC_API_KEY
+      model: ollama_chat/gemma4:cloud
+      api_base: os.environ/OLLAMA_BASE_URL
 
-  - model_name: stroom-long-context
+  - model_name: cloud-deepseek    # checks what the others wrote
     litellm_params:
-      model: gemini/gemini-3.1-pro
-      api_key: os.environ/GEMINI_API_KEY
+      model: ollama_chat/deepseek-v4-pro:cloud
+      api_base: os.environ/OLLAMA_BASE_URL
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

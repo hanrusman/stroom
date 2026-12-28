@@ -11,18 +11,18 @@ dat erbij past, en slaat zijn resultaat op voordat de volgende stap begint.
 
 | # | Stap | Model (default, met fallback) | Wat |
 |---|------|------------------------------|-----|
-| 1 | plan | `stroom-sonnet` → `cloud-kimi` → `cloud-deepseek` | Vraag → 4-7 aspecten (deelvragen, incl. tegengeluid) + 18-28 zoekvragen NL/EN |
+| 1 | plan | `cloud-kimi` → `cloud-deepseek` | Vraag → 4-7 aspecten (deelvragen, incl. tegengeluid) + 18-28 zoekvragen NL/EN |
 | 2 | recall | — | Per zoekvraag FTS (NL+EN-stemming) én e5-vectoren, 40 per lijst; Reciprocal Rank Fusion over alle lijsten. Gearchiveerde (= gelezen) items tellen mee |
-| 3 | screen | `cloud-gemma` → `cloud-gpt-120b` | Top 650 op titel + teaser, batches van 25, score 0-3 |
+| 3 | screen | `cloud-gemma` → `cloud-deepseek` | Top 650 op titel + teaser, batches van 25, score 0-3 |
 | 4 | extract | `cloud-gemma` → `cloud-deepseek` | Per bron (max 160: eerst score ≥ 2, dan max 40 twijfelgevallen) specifieke beweringen met aspect, richting, actoren, sector, regio, bewijssoort, spreker en citaat. Citaten die niet letterlijk in de bron staan worden gewist |
 | 5 | deepen | plan-modellen | Ziet de opbrengst per aspect (aantallen, actoren, regio's, bewijs) en zoekt 8-14 nieuwe zoekvragen voor de gaten. Daarna recall → screen → extract op max 160 nieuwe kandidaten (max 60 gelezen) |
-| 6 | write | `stroom-deep` (Opus) → `stroom-sonnet` → `cloud-kimi` | Dossier in markdown met `[S12]`-verwijzingen; bronnen genummerd op datum |
-| 7 | critique | `cloud-deepseek` → `cloud-kimi` (Gemini `stroom-long-context` kan via env terug) | Andere modelfamilie toetst het concept aan de bevindingen: onderbouwing, citaten, overgeneralisatie, gemist tegengeluid. JSON, met tekst als fallback |
+| 6 | write | `cloud-kimi` → `cloud-deepseek` | Dossier in markdown met `[S12]`-verwijzingen; bronnen genummerd op datum |
+| 7 | critique | `cloud-deepseek` → `cloud-kimi` | Andere modelfamilie toetst het concept aan de bevindingen: onderbouwing, citaten, overgeneralisatie, gemist tegengeluid. JSON, met tekst als fallback |
 | 8 | revise | schrijfmodellen | Verwerkt de kritiek; ongeldige `[S..]`-nummers worden daarna weggehaald |
 
 Na afloop: **doorvragen** (`ask`) beantwoordt vragen over het dossier met álle
-bevindingen, ook wat niet in het rapport kwam (`stroom-sonnet` → `stroom-deep`
-→ `cloud-kimi`).
+bevindingen, ook wat niet in het rapport kwam (`cloud-kimi` →
+`cloud-deepseek`).
 
 Een proefrun op de software-inkoopvraag (2026-11-08) duurde ~8 minuten:
 ~800 kandidaten, 650 gescreend, ~210 gelezen, ~700 bevindingen.
@@ -70,7 +70,7 @@ zie `services/research_moments.py`:
    rij), dan is dat het moment. Op het software-inkoopdossier gold dat voor
    94 van de 370 citaten; de rest komt uit samenvattingen en is parafrase.
 2. **Bij benadering** (`≈ 12:30`): voor de overige bevindingen leest
-   `cloud-gemma` (→ `cloud-gpt-120b`) het transcript in blokken van 30
+   `cloud-gemma` (→ `cloud-deepseek`) het transcript in blokken van 30
    seconden en wijst per bevinding het blok aan. Eén aanroep per bron, pas
    als je die bron opent; het resultaat staat daarna in
    `research_runs.moments` (migratie 030), dus het model kijkt maar één keer.

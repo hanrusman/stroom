@@ -13,6 +13,7 @@ from core.db import get_async_session
 from pipeline.digest_model_map import replace_retired, resolve_model
 from pipeline.model_catalog import (
     BY_ALIAS,
+    RETIRED,
     is_embedding_alias,
     parse_model_info,
     stroom_name_for_alias,
@@ -28,10 +29,10 @@ DigestModel = str
 class ModelDefaults(BaseModel):
     expand: DigestModel = "qwen"
     distill: DigestModel = "qwen"
-    digest: DigestModel = "opus"
+    digest: DigestModel = "cloud-kimi"
     # Aparte synthese-laag voor de weekdigest. Drift-knop: kies hier een ander
-    # (bv. niet-reasoning) model dan de dag-digest. Default = opus (gelijk aan digest).
-    digest_weekly: DigestModel = "opus"
+    # (bv. niet-reasoning) model dan de dag-digest. Default = cloud-kimi (gelijk aan digest).
+    digest_weekly: DigestModel = "cloud-kimi"
     ask: DigestModel = "qwen"
     score: DigestModel = "cloud-kimi"
     # Schrijft het script van de dagpodcast (services/podcast_script.py).
@@ -43,7 +44,7 @@ class Settings(BaseModel):
 
 
 DEFAULTS = ModelDefaults(
-    expand="qwen", distill="qwen", digest="opus", digest_weekly="opus",
+    expand="qwen", distill="qwen", digest="cloud-kimi", digest_weekly="cloud-kimi",
     ask="qwen", score="cloud-kimi", podcast_script="cloud-kimi",
 )
 
@@ -219,7 +220,9 @@ async def list_models(request: Request, user=Depends(require_user)):
             litellm=m.alias,
             label=m.label or m.alias,
             category=entry.category if entry else "cloud",
-            hidden=m.hidden,
+            # Een uitgefaseerde naam geeft bij gebruik een 400, dus nooit kiesbaar,
+            # ook niet zolang LiteLLM hem nog serveert.
+            hidden=m.hidden or m.alias in RETIRED,
             status=status,
             reason=reason,
         ))

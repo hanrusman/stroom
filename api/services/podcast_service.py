@@ -103,7 +103,7 @@ class PodcastService:
 
         llm = LLMService(self.http_client)
         return await llm.call_llm(
-            "stroom-deep",
+            "cloud-kimi",
             [
                 {
                     "role": "system",

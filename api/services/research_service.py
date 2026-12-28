@@ -63,14 +63,12 @@ def _models(env: str, default: str) -> list[str]:
     return [m.strip() for m in os.environ.get(env, default).split(",") if m.strip()]
 
 
-# Plan en schrijven: Anthropic is krediet-gevoelig (flaky), dus altijd een
-# Ollama-Cloud-model als laatste vangnet.
-PLAN_MODELS = _models("RESEARCH_PLAN_MODELS", "stroom-sonnet,cloud-kimi,cloud-deepseek")
-SCREEN_MODELS = _models("RESEARCH_SCREEN_MODELS", "cloud-gemma,cloud-gpt-120b")
+# Kimi plant en schrijft, DeepSeek geeft kritiek: zo toetst een andere familie
+# het concept. Elke keten heeft een tweede model als vangnet.
+PLAN_MODELS = _models("RESEARCH_PLAN_MODELS", "cloud-kimi,cloud-deepseek")
+SCREEN_MODELS = _models("RESEARCH_SCREEN_MODELS", "cloud-gemma,cloud-deepseek")
 EXTRACT_MODELS = _models("RESEARCH_EXTRACT_MODELS", "cloud-gemma,cloud-deepseek")
-WRITE_MODELS = _models("RESEARCH_WRITE_MODELS", "stroom-deep,stroom-sonnet,cloud-kimi")
-# Gemini (stroom-long-context) staat er bewust niet in: problemen met
-# API-krediet (2026-11). Terugzetten kan via RESEARCH_CRITIQUE_MODELS.
+WRITE_MODELS = _models("RESEARCH_WRITE_MODELS", "cloud-kimi,cloud-deepseek")
 CRITIQUE_MODELS = _models("RESEARCH_CRITIQUE_MODELS", "cloud-deepseek,cloud-kimi")
 
 RECALL_POOL = int(os.environ.get("RESEARCH_RECALL_POOL", "40"))     # per zoekvraag per ranglijst
@@ -1134,7 +1132,7 @@ async def run_pipeline(ctx: Ctx, run_id: str) -> None:
 
 # ---------------------------------------------------------------- na afloop
 
-ASK_MODELS = _models("RESEARCH_ASK_MODELS", "stroom-sonnet,stroom-deep,cloud-kimi")
+ASK_MODELS = _models("RESEARCH_ASK_MODELS", "cloud-kimi,cloud-deepseek")
 
 
 def plan_from_run(run: dict) -> dict:
