@@ -68,7 +68,31 @@ nieuwste eerst; `failed` items opnieuw na 24 uur, maximaal 3 pogingen.
 
 `title_key` = genormaliseerde titel: ASCII, lowercase, lidwoord vooraan weg
 (the/de/het/een/a/an), ondertitel na `: ( - – —` weg, alleen `[a-z0-9 ]`,
-telwoorden naar cijfers (zodat *Seven Powers* = *7 Powers*).
+telwoorden één t/m tien (Nederlands en Engels) naar cijfers (zodat *Seven Powers* =
+*7 Powers*). "Eén" met accent is altijd het telwoord; "een" zonder accent vooraan
+is een lidwoord.
+
+### Sleutels omzetten
+
+`title_key` staat opgeslagen in `tip_mentions`, `tip_works` en `tip_marks`. Wijzigt
+de sleutelregel (zoals toen zes, acht, negen, tien en "één" erbij kwamen), draai
+dan na het uitrollen van de nieuwe code eenmalig:
+
+```bash
+docker exec stroom-api python /app/scripts/rekey_tips.py --dry-run
+docker exec stroom-api python /app/scripts/rekey_tips.py
+```
+
+Het script rekent de sleutels opnieuw uit met `title_key` op de opgeslagen titel,
+in één transactie, en mag vaker draaien. Een verificatie (`tip_works`) volgt de
+titels van haar vermeldingen; vallen die uiteen (*Een nacht* en *Eén nacht*), dan
+krijgt elke sleutel het oordeel. Komen twee rijen op dezelfde sleutel:
+
+- `tip_works`: handmatig ingestuurd gaat voor, dan `keep = true`, dan de nieuwste.
+- `tip_marks`: het laatst bijgewerkte oordeel wint; een ontbrekende situatie of
+  notitie komt van het oudere.
+
+Rijen die daarbij vervallen worden volledig in de uitvoer getoond.
 
 ## Ruisfilters (bij weergave, op vermeldingsniveau)
 
