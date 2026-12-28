@@ -100,7 +100,7 @@ def test_longer_forms_get_their_blocks_from_the_rest():
     raw = answer(found, own=[[1], [2], [3], [6], [7], [8]], news=[[4]], theme={"question": "Wie?", "items": [1, 2, 3, 7]},
                  closing={"title": "Kort", "items": [5, 1]}, followup={"title": "Kaas", "what_is_new": "Duurder.", "items": [1]})
     _, outline, report = pe.parse(raw, found, {"form": 60})
-    numbers = {kind: [i.number for i in block.items] for kind, block in outline.items() if kind != "stories"}
+    numbers = {kind: [i.number for i in block.items] for kind, block in outline.items() if kind not in ("stories", "reserve")}
     assert numbers == {"theme": [1, 3, 7], "closing": [5], "long": [6], "tip": [8]}       # één gedeeld stuk, geen vervolg op een verhaal
     assert [p["title"] for p in report["passed_over"]] == ["Over 3", "Over 6", "Over 7", "Over 8"]
 
@@ -128,14 +128,64 @@ async def test_the_whole_chain_with_a_reference_to_his_own_series():
     class LLM:
         async def call_llm(self, model, messages, temperature=0.7, timeout=0, max_tokens=None, meta=None):
             seen.append((messages, max_tokens))
+            if messages[0]["content"] == ps.TITLE:
+                return '"Kaas en brood."'
             return json.dumps(data) if "eindredacteur" in messages[0]["content"] else dialogue(700)
 
     result = await ps.write_script(LLM(), "m", found, 15, day=date(2026, 12, 26))
     meta = result["meta"]
-    assert (meta["editor"], meta["outline_source"], result["title"]) == ("nieuw", "model", "Kaas") and seen[0][1] == pe.MAX_TOKENS
+    assert (meta["editor"], meta["outline_source"], result["title"]) == ("nieuw", "model", "Kaas en brood") and seen[0][1] == pe.MAX_TOKENS
     assert meta["blocks"][0]["related"] == ["Ochtendnieuws: Titel 9"] and meta["blocks"][0]["item_ids"] == ["id1"]
-    asked = [m[1]["content"] for m, _ in seen[1:]]
+    asked = [m[1]["content"] for m, _ in seen[1:-1]]
     assert sum("Ochtendnieuws" in text for text in asked) == 1
     data = {"candidates": []}
     preview = await ps.preview(LLM(), "m", found, 15)
     assert preview["outline_source"] == "terugval" and len(preview["blocks"]) == 3 and preview["usage"]["calls"] == 2
+
+
+async def test_short_stories_make_room_for_another_subject():
+    """28 dec 2026: drie verhalen van samen 1400 woorden, een kwartier van negen minuten en een titel over iets dat afviel."""
+    found = material(item(1, priority=9), item(2, priority=8.8), item(3, priority=8.5), item(4, priority=8.2, source="Bron 1"),
+                     item(5, priority=8), item(6, words=0, has_summary=False), item(7, news=True))
+    reply = answer(found, own=[[1], [2], [3], [4], [5], [6]], news=[[7]])
+
+    class LLM:
+        length = 400
+
+        async def call_llm(self, model, messages, temperature=0.7, timeout=0, max_tokens=None, meta=None):
+            if messages[0]["content"] == ps.TITLE:
+                raise RuntimeError("weg")
+            return reply if "eindredacteur" in messages[0]["content"] else dialogue(self.length)
+
+    async def told(length):
+        LLM.length = length
+        meta = (result := await ps.write_script(LLM(), "m", found, 15, day=date(2026, 12, 28)))["meta"]
+        return result["title"], [b["item_ids"][0] for b in meta["blocks"]], [p["title"] for p in meta["report"]["passed_over"]]
+
+    # Stuk 3 is de tip. Stuk 5 gaat voor stuk 4, want van Bron 1 was er al een verhaal; stuk 6 draagt geen verhaal.
+    title, blocks, passed = await told(400)
+    assert blocks == ["id1", "id2", "id7", "id5", "id4", "id3"] and title == "Over 1"
+    assert "Over 5" not in passed and "Over 6" in passed
+    assert len((await told(720))[1]) == 4               # lang genoeg: niets erbij
+
+
+async def test_a_big_event_without_a_story_is_mentioned_with_what_it_means():
+    """Han, 28 dec 2026: een korte vermelding met de kern van één goede uitleg volstaat voor wereldnieuws."""
+    found = material(*[item(n, priority=9 - n / 10) for n in range(1, 4)], item(4, kind="podcast", priority=5))
+    data = json.loads(answer(found, own=[[1], [2], [3]], brief={"title": "Aanval", "items": [4, 1], "meaning": "Olie wordt duurder."}))
+    data["candidates"][0]["meaning"] = None
+    _, outline, _ = pe.parse(json.dumps(data), found, PLAN)
+    assert [i.number for i in outline["brief"].items] == [4] and outline["stories"][0].meaning == ""
+    asked = []
+
+    class LLM:
+        async def call_llm(self, model, messages, temperature=0.7, timeout=0, max_tokens=None, meta=None):
+            asked.append(messages)
+            system = messages[0]["content"]
+            return json.dumps(data) if "eindredacteur" in system else dialogue(150 if "korte vermelding" in system else 700)
+
+    meta = (await ps.write_script(LLM(), "m", found, 15, day=date(2026, 12, 28)))["meta"]
+    assert [b["kind"] for b in meta["blocks"]] == ["story", "story", "story", "brief"]
+    assert meta["blocks"][3]["target_words"] == ps.BRIEF_WORDS and meta["blocks"][3]["meaning"] == "Olie wordt duurder."
+    assert meta["topics"][3]["title"] == "Aanval (alleen kort genoemd)"         # mag later nog een verhaal worden
+    assert sum("Olie wordt duurder." in m[1]["content"] for m in asked) == 1

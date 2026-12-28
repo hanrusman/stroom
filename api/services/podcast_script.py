@@ -33,6 +33,7 @@ SCRIPT_LOCK = 73102406
 DEFAULT_HOSTS = "Mirjam,Ruben"
 DEFAULT_WPM = 170.0                 # gemeten met een rustige toon: 167; zonder: 172 tot 180
 STORIES = 3
+MAX_STORIES = 5                     # zoveel worden het er als de verhalen korter uitvallen dan gepland
 # Aandeel van het woordbudget per blok. 'followup' gaat van de verhalen af als hij er is.
 SHARES = {
     15: {"stories": 0.94, "tip": 0.06},
@@ -47,11 +48,12 @@ MAX_BLOCK_WORDS = 2600
 # van 2.500 ook. Bijna alles stopt eerder: het doel is een bovengrens en geen norm.
 MAX_WORDS = {"story": 750, "leisure": 750, "long": 1600}
 FOLLOWUP_WORDS = 200
+BRIEF_WORDS = 150                   # een grote gebeurtenis die geen verhaal is: genoemd, met de kern van één uitleg
 MAX_FRESH = 160
 MAX_OLDER = 50
 OLDER_HOURS = 48
 REMEMBER_DAYS = 14                  # zo lang komt een behandeld stuk niet terug
-MAX_ITEMS = {"story": 4, "followup": 2, "theme": 7, "closing": 3, "long": 1, "leisure": 3, "tip": 1}
+MAX_ITEMS = {"story": 4, "brief": 2, "followup": 2, "theme": 7, "closing": 3, "long": 1, "leisure": 3, "tip": 1}
 # Hoeveel woorden gesprek een stuk kan dragen, naar wat Stroom ervan heeft.
 POTENTIAL = {"transcript": 900, "summary": 400, "description": 150}
 MAX_POTENTIAL = 2000                # een lange aflevering draagt meer, tot dit aantal
@@ -141,13 +143,14 @@ class Material:
 
 @dataclass
 class Block:
-    kind: str                       # story, followup, theme, closing, long, leisure, tip
+    kind: str                       # story, brief, followup, theme, closing, long, leisure, tip
     title: str
     question: str
     items: List[Item]
     importance: float = 3.0
     words: int = 0
     related: List[Item] = field(default_factory=list)  # aflevering die de luisteraar zelf hoort, om naar te verwijzen
+    meaning: str = ""               # wat het verandert voor de wereld, zijn werk of thuis; inschatting van de redacteur
 
 
 def hosts():
@@ -223,11 +226,21 @@ def _spell(match):
     return words
 
 
+# 08.00 uur en 14:30; een punt telt alleen als kloktijd met 'uur' erachter.
+_CLOCK = re.compile(r"(?<![\w.,:])([01]?\d|2[0-3])(?::([0-5]\d)(?![\w:])(?:\s*uur\b)?|\.([0-5]\d)\s*uur\b)")
+
+
+def _clock(match):
+    hour, minute = int(match.group(1)), int(match.group(2) or match.group(3))
+    return ("één" if hour == 1 else number_words(hour)) + " uur" + (f" {number_words(minute)}" if minute else "")
+
+
 def numbers_to_words(text):
     """Losse getallen voluit; cijfers die aan letters vastzitten (K2, GPT-4o) blijven staan."""
     text = re.sub(r"€\s?(\d[\d.,]*\d|\d)((?:\s(?:miljoen|miljard))?)", r"\1\2 euro", text)
     text = re.sub(r"\$\s?(\d[\d.,]*\d|\d)((?:\s(?:miljoen|miljard))?)", r"\1\2 dollar", text)
     text = re.sub(r"(\d)\s?%", r"\1 procent", text)
+    text = _CLOCK.sub(_clock, text)
     return _NUMBER.sub(_spell, text)
 
 
@@ -594,6 +607,9 @@ def allocate(outline, plan):
     followup = outline.get("followup")
     if followup:
         followup.words = FOLLOWUP_WORDS
+    brief = outline.get("brief")
+    if brief:
+        brief.words = BRIEF_WORDS
 
     def cap(block):
         return max(150, min(MAX_WORDS.get(block.kind, MAX_BLOCK_WORDS), round(capacity_words(block.items) * 1.3)))
@@ -602,7 +618,7 @@ def allocate(outline, plan):
         block.words = min(cap(block), max(minimum, round(wanted)))
 
     stories = outline["stories"]
-    pool = target * shares["stories"] - (FOLLOWUP_WORDS if followup else 0)
+    pool = target * shares["stories"] - (FOLLOWUP_WORDS if followup else 0) - (BRIEF_WORDS if brief else 0)
     weight = sum(story.importance for story in stories)
     ceiling = {}
     for story in stories:
@@ -617,7 +633,7 @@ def allocate(outline, plan):
         if kind in outline:
             fit(outline[kind], target * shares[kind], 60)
     # Wat een blok niet kan dragen, gaat naar blokken met ruimte: eerst de verhalen, naar belang.
-    placed = stories + [outline[kind] for kind in ("followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
+    placed = stories + [outline[kind] for kind in ("brief", "followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
     left = target - sum(block.words for block in placed)
     for group in (stories, [outline[kind] for kind in ("theme", "long", "leisure") if kind in outline]):
         while left >= 50:
@@ -629,7 +645,7 @@ def allocate(outline, plan):
                 extra = min(most(block) - block.words, max(1, round(share * block.importance / weight)), left)
                 block.words += extra
                 left -= extra
-    order = stories + [outline[kind] for kind in ("followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
+    order = stories + [outline[kind] for kind in ("brief", "followup", "theme", "long", "leisure", "closing", "tip") if kind in outline]
     return order
 
 
@@ -764,10 +780,16 @@ SHORT = (
     "Je schrijft een kort onderdeel aan het eind van een dagelijkse podcast voor één luisteraar. {a} en {b} zijn "
     "de twee makers. Houd het bij wat de bron zegt, in een paar beurten, zonder discussie.\n"
 )
+MENTION = (
+    "Je schrijft een korte vermelding na de verhalen van een dagelijkse podcast voor één luisteraar. {a} en {b} "
+    "zijn de twee makers. {a} zegt in één of twee zinnen wat er in de wereld gebeurd is. {b} vat in drie tot vijf "
+    "zinnen de kern samen van de aflevering of het artikel dat het uitlegt, met de naam van de bron en van wie er "
+    "spreekt, en zegt dat het daar uitgebreider te horen of te lezen is. Geen discussie.\n"
+)
 FORM = {"story": INTERVIEW, "followup": INTERVIEW, "leisure": INTERVIEW,
-        "theme": CONVERSATION, "long": CONVERSATION, "closing": SHORT, "tip": SHORT}
-BODY_BUDGET = {"story": 3500, "followup": 2500, "leisure": 3500, "theme": 2200, "long": 5000, "closing": 2500, "tip": 1500}
-TRANSCRIPT_BUDGET = {"story": 20000, "followup": 6000, "leisure": 20000, "theme": 8000, "long": 40000, "closing": 4000, "tip": 6000}
+        "theme": CONVERSATION, "long": CONVERSATION, "closing": SHORT, "tip": SHORT, "brief": MENTION}
+BODY_BUDGET = {"story": 3500, "brief": 3000, "followup": 2500, "leisure": 3500, "theme": 2200, "long": 5000, "closing": 2500, "tip": 1500}
+TRANSCRIPT_BUDGET = {"story": 20000, "brief": 12000, "followup": 6000, "leisure": 20000, "theme": 8000, "long": 40000, "closing": 4000, "tip": 6000}
 
 
 SHORTEST = 0.5                      # korter dan dit deel van het maximum is te mager
@@ -805,6 +827,8 @@ def block_messages(block, order, names):
         brief = [f"Navertelling van één lange aflevering: {block.title}", length,
                  "Vertel na wat er gezegd is, met letterlijke uitspraken uit het transcript, wat het sterkste "
                  "punt is en waar je het mee oneens kunt zijn. Zeg aan het begin welke aflevering het is."]
+    elif block.kind == "brief":
+        brief = [f"Kort genoemd: {block.title}", length, "Begin meteen met wat er gebeurd is, zonder overgangszin."]
     elif block.kind == "leisure":
         brief = [f"Voor de vrije tijd: {block.title}", length, "Begin met één overgangszin naar iets heel anders."]
     elif block.kind == "closing":
@@ -813,6 +837,12 @@ def block_messages(block, order, names):
         brief = [f"Eén aflevering om zelf te luisteren: {block.title}", f"Waarom: {block.question}", length,
                  f"{a} noemt de aflevering, van wie hij is en waarom hij het luisteren waard is, met één of twee "
                  f"concrete details. {b} reageert kort. Geen afscheid; dat volgt vanzelf."]
+    if block.meaning:
+        brief.append("Wat dit betekent, volgens onze eigen inschatting: " + block.meaning + " Laat dit in één vraag en "
+                     "één kort antwoord terugkomen, of in één zin als het onderdeel kort is. Dat het een inschatting is, hoor "
+                     "je aan woorden als 'waarschijnlijk' of 'dat kan'; gebruik geen vaste formule als 'onze "
+                     "inschatting is'. Nuchter: geen raad, geen dreiging, en spreek de luisteraar niet aan op zijn "
+                     "baan of gezin.")
     for item in block.related:
         brief.append(f"De luisteraar volgt {item.source} zelf. Laat {b} in één zin zeggen dat de aflevering "
                      f"'{item.title}' hierop aansluit, zonder te vertellen wat erin zit.")
@@ -921,7 +951,7 @@ def describe(block):
     return {"kind": block.kind, "title": block.title, "question": block.question, "importance": block.importance,
             "target_words": block.words, "sources": [f"{item.source}: {item.title}" for item in block.items],
             "item_ids": [item.id for item in block.items if item.id], "priority": [item.priority for item in block.items],
-            "related": [f"{item.source}: {item.title}" for item in block.related]}
+            "related": [f"{item.source}: {item.title}" for item in block.related], "meaning": block.meaning}
 
 
 async def preview(llm, model, material, minutes, wpm=DEFAULT_WPM):
@@ -932,6 +962,44 @@ async def preview(llm, model, material, minutes, wpm=DEFAULT_WPM):
     return {"editor": "nieuw" if material.editor else "oud", "outline_source": source, "title": title, "plan": plan,
             "material": stats(material), "blocks": [describe(block) for block in allocate(outline, plan)],
             "report": report, "usage": usage}
+
+
+TITLE = ("Je bedenkt de titel van één aflevering van een dagelijkse Nederlandstalige podcast. Hooguit acht woorden, "
+         "zakelijk, gewoon Nederlands, zonder uitroep. Noem twee of drie van de onderwerpen hieronder en niets anders. "
+         "Antwoord met alleen de titel.")
+
+
+async def make_title(llm, model, stories, usage):
+    """De titel, pas als vaststaat wat erin zit. Zonder bruikbaar antwoord de titel van het eerste verhaal."""
+    try:
+        answer = await _ask(llm, model, [{"role": "system", "content": TITLE},
+                                         {"role": "user", "content": "\n".join(f"- {story.title}" for story in stories)}],
+                            usage, temperature=0.4)
+        title = plain(answer).strip(" \"'.")
+        if 2 <= len(title.split()) <= 12 and len(title) <= 120:
+            return title
+    except Exception as exc:
+        log.warning("Dagpodcast: titel maken faalde (%s)", type(exc).__name__)
+    return stories[0].title
+
+
+async def fill(write, outline, order, written, target):
+    """Vallen de verhalen korter uit dan gepland, dan komt er een onderwerp bij in plaats van uitgerekte tekst."""
+    reserve = list(outline.get("reserve") or [])
+    while reserve:
+        missing = target - sum(part[2] for part in written)
+        place = sum(block.kind == "story" for block in order)
+        if missing < MIN_STORY_WORDS or place >= MAX_STORIES:
+            break
+        block = reserve.pop(0)
+        block.words = min(missing, MAX_WORDS["story"], round(capacity_words(block.items) * 1.3))
+        try:
+            part = await write(block, order[:place] + [block] + order[place:])
+        except ScriptError as exc:
+            log.warning("Dagpodcast: extra onderwerp viel af (%s)", exc)
+            continue
+        order.insert(place, block)
+        written.insert(place, part)
 
 
 def spoken_day(day):
@@ -949,11 +1017,17 @@ async def write_script(llm, model, material, minutes, wpm=DEFAULT_WPM, concurren
     order = allocate(outline, plan)
     gate = asyncio.Semaphore(max(1, concurrency))
 
-    async def one(block):
+    async def one(block, among):
         async with gate:
-            return await write_block(llm, model, block, order, names, usage)
+            return await write_block(llm, model, block, among, names, usage)
 
-    written = await asyncio.gather(*(one(block) for block in order))
+    written = list(await asyncio.gather(*(one(block, order) for block in order)))
+    await fill(one, outline, order, written, plan["target_words"])
+    if material.editor:
+        # De redacteur bedenkt zijn titel voordat de code kiest; die kan iets noemen wat is afgevallen.
+        title = await make_title(llm, model, [block for block in order if block.kind == "story"], usage)
+        told = {block.title for block in order if block.kind == "story"}
+        report["passed_over"] = [entry for entry in report.get("passed_over", []) if entry["title"] not in told]
     # Heel kort begin en eind, buiten het model om.
     opening = f"{names[1]}: Dit is Stroom, {spoken_day(day or date.today())}."
     closing = f"{names[0]}: Alles wat we noemden staat in Stroom, met de bron erbij. Tot morgen."
@@ -980,8 +1054,8 @@ async def write_script(llm, model, material, minutes, wpm=DEFAULT_WPM, concurren
         "editor": "nieuw" if material.editor else "oud", "report": report,
         "blocks": [{**describe(block), "words": part[2], "unverified": part[3]} for block, part in zip(order, written)],
         # Voor het blok 'nieuw bij een eerder onderwerp' in latere afleveringen.
-        "topics": [{"title": block.title, "sources": sorted({item.source for item in block.items})}
-                   for block in order if block.kind in ("story", "theme", "followup")],
+        "topics": [{"title": block.title + (" (alleen kort genoemd)" if block.kind == "brief" else ""), "sources": sorted({item.source for item in block.items})}
+                   for block in order if block.kind in ("story", "brief", "theme", "followup")],
     }
     return {"script": script, "title": title, "meta": meta}
 

@@ -139,7 +139,7 @@ a. het belangrijkste stuk alleen meldt dat iets bestaat, uitkomt of te koop is. 
 b. de samenvatting niet over het stuk zelf gaat;
 c. hij bij geen van de onderwerpen van de luisteraar past. Rek een onderwerp niet op;
 d. hij valt onder wat de luisteraar laat liggen;
-e. dezelfde aflevering of gebeurtenis in Hoort hij al of Eerder besproken staat. Een nieuw stuk over hetzelfde brede onderwerp mag wel;
+e. dezelfde aflevering of gebeurtenis in Hoort hij al of Eerder besproken staat. Een nieuw stuk over hetzelfde brede onderwerp mag wel, en wat eerder alleen kort genoemd is, mag nu een verhaal worden;
 f. het gewoon nieuws van de dag is. Dat hoort onder news.
 Lever er hooguit acht, de hoogste voorrang eerst. Per kandidaat:
 - title: zakelijk, hooguit tien woorden.
@@ -148,7 +148,13 @@ Lever er hooguit acht, de hoogste voorrang eerst. Per kandidaat:
 - fit: "voorrang" als hij bij een onderwerp past dat de luisteraar vaker wil horen, "sterk" bij een sterk onderwerp, anders "middel".
 
 NEWS: HET NIEUWS VAN DE DAG
-Hooguit drie gebeurtenissen van de laatste dag, het zwaarste eerst. Hier telt de voorrang niet. Kies op gevolgen: een uitspraak, een besluit, een ramp of een onthulling waar mensen of bedrijven morgen iets van merken. Nieuws hoeft niet bij zijn onderwerpen te passen; wegen twee gebeurtenissen even zwaar, dan gaat die uit zijn onderwerpen voor. Zet alle stukken over de gebeurtenis bij elkaar, hooguit vier, liefst van meerdere bronnen. Productnieuws, geruchten en gewone beurs- en bedrijfscijfers horen hier niet. Staat de gebeurtenis in Hoort hij al, neem haar dan alleen als een stuk feiten geeft die daar ontbreken. Zelfde velden als bij candidates, zonder fit.
+Hooguit drie gebeurtenissen van de laatste dag, het zwaarste eerst. Hier telt de voorrang niet. Kies op gevolgen: een uitspraak, een besluit, een ramp of een onthulling waar mensen of bedrijven morgen iets van merken. Nieuws hoeft niet bij zijn onderwerpen te passen; wegen twee gebeurtenissen even zwaar, dan gaat die uit zijn onderwerpen voor. Zet alle stukken over de gebeurtenis bij elkaar, hooguit vier, liefst van meerdere bronnen. Productnieuws, geruchten en gewone beurs- en bedrijfscijfers horen hier niet. Staat de gebeurtenis in Hoort hij al, laat haar dan liggen, tenzij een stuk iets wezenlijks uitlegt wat daar ontbreekt. Oorlog en wereldpolitiek zijn hier alleen een verhaal als minstens één stuk uitlegt wat er speelt: een analyse, een reportage of een gesprek met iemand die het gebied kent. Zijn er alleen berichten dat het gebeurd is, dan is het hooguit iets voor brief. Een lege lijst is goed. Zelfde velden als bij candidates, zonder fit.
+
+BRIEF: KORT GENOEMD
+Hooguit één grote gebeurtenis in de wereld die geen verhaal is en die hij toch moet weten. Kies liefst een aflevering of analyse die haar uitlegt; de presentator vat de kern daarvan kort samen en noemt haar als iets om zelf te luisteren of te lezen. Staat de gebeurtenis in Hoort hij al, of is er nog niets over te zeggen dan dat ze gebeurd is en verandert dat vandaag niets, geef dan null. Null is gewoon; wacht liever op een goede uitleg dan een los bericht te brengen. Zet in items hooguit twee stukken, de uitleg eerst.
+
+MEANING: WAT HET BETEKENT
+Geef bij nieuws en brief in meaning één of twee zinnen over wat er merkbaar verandert: in de wereld, in zijn werk, of voor hem en zijn gezin, zoals prijzen, veiligheid, reizen, regels of de systemen waar hij mee werkt. Noem alleen wat echt en concreet geldt, meestal één van de drie. Bij een kandidaat vul je meaning alleen in als het zijn werk of zijn gezin direct raakt; meestal is het daar null. Vat het stuk niet samen en schrijf niet dat iets belangrijk of nog onduidelijk is. Het is jouw inschatting: baseer haar op het stuk en verzin geen cijfers of gevolgen. Is het verband gezocht, geef dan null.
 
 BIJ EEN VERHAAL
 Hoort een aflevering uit Hoort hij al duidelijk bij hetzelfde onderwerp, zet dan haar letter in "related" van die kandidaat of dat nieuws. De presentator noemt haar dan in één zin als iets om zelf te luisteren. Meestal is er geen.
@@ -193,8 +199,9 @@ def messages(material, plan, day):
         seen[item.source] = seen.get(item.source, 0) + 1
         # Nieuws staat laag in de lijst maar moet wel te beoordelen zijn.
         today.append(_line(item, (index < LEADS or item.news) and seen[item.source] <= PER_SOURCE * (2 if item.news else 1)))
-    shape = ['"candidates": [{"title": "...", "question": "...", "items": ["q1", "q2"], "related": [], "fit": "sterk"}]',
-             '"news": [{"title": "...", "question": "...", "items": ["q3"], "related": []}]',
+    shape = ['"candidates": [{"title": "...", "question": "...", "items": ["q1", "q2"], "related": [], "fit": "sterk", "meaning": null}]',
+             '"news": [{"title": "...", "question": "...", "items": ["q3"], "related": [], "meaning": "..."}]',
+             '"brief": {"title": "...", "question": "wat is er gebeurd", "items": ["q0"], "meaning": "..."}',
              '"dropped": [{"item": "q4", "rule": "a"}]', '"title": "titel van de aflevering, hooguit acht woorden"']
     parts = ""
     if material.earlier:
@@ -315,6 +322,8 @@ def parse(raw, material, plan):
     def block(kind, entry, items, question="question"):
         title = ps.plain(str(entry.get("title") or entry.get("question") or ""))[:140] or items[0].title
         made = ps.Block(kind, title, ps.plain(str(entry.get(question) or ""))[:400], items)
+        if isinstance(entry.get("meaning"), str):
+            made.meaning = ps.plain(entry["meaning"])[:400]
         related = entry.get("related") if isinstance(entry.get("related"), list) else []
         made.related = [heard[name] for name in (str(value).strip("[]* ").upper() for value in related) if name in heard][:1]
         return made
@@ -347,6 +356,11 @@ def parse(raw, material, plan):
     def spare(entry, kind):
         return [item for item in items_of(entry, kind) if item.number not in used]
 
+    if isinstance(data.get("brief"), dict):
+        items = spare(data["brief"], "brief")
+        if items:
+            outline["brief"] = block("brief", data["brief"], items)
+            used |= {item.number for item in items}
     if material.earlier and isinstance(data.get("followup"), dict):
         items = spare(data["followup"], "followup")
         if items and data["followup"].get("what_is_new"):
@@ -388,6 +402,15 @@ def parse(raw, material, plan):
     leftover("tip", conversation)
     if "tip" not in outline:
         leftover("tip", lambda item: item.depth == "transcript")
+    # Achter de hand voor als de verhalen korter uitvallen: het hoogst geplaatst, liefst een bron die nog niet aan bod kwam.
+    told = {candidate.lead.source for candidate in picked}
+    reserve = []
+    for candidate in sorted(rest, key=lambda c: (c.lead.source in told, -c.rank)):
+        if candidate.carries >= THIN and not any(item.number in used for item in candidate.block.items):
+            used |= {item.number for item in candidate.block.items}
+            candidate.block.importance = importance(candidate)
+            reserve.append(candidate.block)
+    outline["reserve"] = reserve
     report = {
         "passed_over": [{"title": c.block.title, "priority": c.lead.priority, "news": c.news,
                          "sources": sorted(c.sources)} for c in rest][:10],
