@@ -16,7 +16,9 @@ ALIAS = {"app": "software", "tool": "software", "website": "software", "tv_show"
          "poetry": "book", "poem": "book"}
 NUM = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
        "eight": "8", "nine": "9", "ten": "10", "een": "1", "twee": "2", "drie": "3", "vier": "4",
-       "vijf": "5", "zeven": "7"}
+       "vijf": "5", "zes": "6", "zeven": "7", "acht": "8", "negen": "9", "tien": "10"}
+# "één" met accent is altijd het telwoord; zonder accent kan "een" een lidwoord zijn.
+EEN = re.compile(r"\b(?:é[ée]n|eén)\b", re.IGNORECASE)
 GENERIC_WHO = {"", "host", "gast", "guest", "fan", "self_promo", "luisteraars", "listeners", "beller",
                "caller", "de host", "de gast", "spreker", "speaker", "presentator", "presenter",
                "interviewer", "hosts", "co-host", "luisteraar", "listener", "null", "none",
@@ -53,7 +55,9 @@ def norm(title: str | None) -> str:
 
 def title_key(title: str | None) -> str:
     """Maak een canonieke sleutel voor een titel."""
-    return " ".join(NUM.get(w, w) for w in norm(title).split())
+    # Vóór `norm`: die haalt het accent weg en daarna "een" als lidwoord.
+    t = EEN.sub("1", unicodedata.normalize("NFC", title or ""))
+    return " ".join(NUM.get(w, w) for w in norm(t).split())
 
 
 def same_work(a: str | None, b: str | None) -> bool:
@@ -99,7 +103,8 @@ def clean_tips(data: object) -> list[dict]:
             strength = "weak"
         title = _s(raw_title, 300)
         key = title_key(title)
-        if len(key) < 2 or key.startswith(BAD_TITLE_PREFIXES):
+        # Lengte op `norm`: de titel "Zes" heeft als sleutel "6" en is wel een titel.
+        if len(norm(title)) < 2 or key.startswith(BAD_TITLE_PREFIXES):
             continue
         tips.append(
             {
