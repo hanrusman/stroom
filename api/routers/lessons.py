@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import List, Literal, Optional
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -37,6 +38,27 @@ class LessonRead(BaseModel):
     expansion_model: Optional[str] = None
     expansion_generated_at: Optional[str] = None
     vikunja_task_id: Optional[int] = None
+
+
+class LessonExport(BaseModel):
+    id: str
+    item_id: str
+    idx: int
+    title: str
+    body: str
+    expansion: Optional[str]
+    rating: Optional[int]
+    created_at: str
+    item_title: str
+    item_published_at: Optional[str]
+    source_name: str
+    media_url: Optional[str]
+    topics: List[str]
+
+
+class LessonExportPage(BaseModel):
+    lessons: List[LessonExport]
+    next_after: Optional[str]
 
 
 class LessonRating(BaseModel):
@@ -168,6 +190,66 @@ async def search_lessons(
         f"{_LESSON_SELECT} {where_clause} ORDER BY {order} LIMIT :lim"
     ).bindparams(**params))
     return [_lesson_row(r) for r in result.all()]
+
+
+@router.get("/internal/lessons/export", response_model=LessonExportPage)
+async def export_lessons(
+    after: Optional[UUID] = Query(None, description="Laatst ontvangen les-id voor keyset-paginering."),
+    limit: int = Query(500, ge=1, le=1000),
+    session=Depends(get_async_session),
+):
+    """Volledige keyset-export van alle lessen voor nachtelijke sync (o.a. Hindsight).
+
+    Auth via internal-token middleware (zie main.py _INTERNAL_TOKEN_PATH_PREFIXES).
+    Bewust een volledige doorloop in plaats van 'gewijzigd sinds': een weggenomen
+    beoordeling zet `rated_at` op NULL en verwijderde lessen laten geen spoor na,
+    waardoor een wijzigingsdatum die zou missen.
+    """
+    where = "WHERE l.id > CAST(:after AS uuid)" if after is not None else ""
+    params: dict = {"lim": limit + 1}
+    if after is not None:
+        params["after"] = str(after)
+
+    result = await session.exec(sa_text(
+        "SELECT l.id::text, l.item_id::text, l.idx, l.title, l.body, "
+        "       l.expansion, l.rating, l.created_at, "
+        "       i.title, i.published_at, s.name, i.media_url, "
+        "       ARRAY("
+        "           SELECT t.slug FROM item_topics it "
+        "           JOIN topics t ON t.id = it.topic_id "
+        "           WHERE it.item_id = l.item_id "
+        "           ORDER BY t.slug"
+        "       ) "
+        "FROM lessons l "
+        "JOIN items i ON i.id = l.item_id "
+        "JOIN sources s ON s.id = i.source_id "
+        f"{where} "
+        "ORDER BY l.id ASC "
+        "LIMIT :lim"
+    ).bindparams(**params))
+    rows = result.all()
+
+    has_more = len(rows) > limit
+    lessons = [
+        LessonExport(
+            id=r[0],
+            item_id=r[1],
+            idx=r[2],
+            title=r[3],
+            body=r[4],
+            expansion=r[5],
+            rating=r[6],
+            created_at=r[7].isoformat(),
+            item_title=r[8],
+            item_published_at=r[9].isoformat() if r[9] else None,
+            source_name=r[10],
+            media_url=r[11],
+            topics=list(r[12]) if r[12] else [],
+        )
+        for r in rows[:limit]
+    ]
+    next_after = lessons[-1].id if has_more else None
+    return LessonExportPage(lessons=lessons, next_after=next_after)
 
 
 @router.post("/lessons/{lesson_id}/rate", response_model=LessonRead)
