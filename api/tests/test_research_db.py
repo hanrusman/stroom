@@ -274,3 +274,133 @@ async def test_source_media_and_moments_are_located_and_cached(db, monkeypatch):
         with pytest.raises(HTTPException) as e:
             await call
         assert e.value.status_code == 404
+
+
+async def test_hindsight_choice_defaults_toggle_and_versions(db, monkeypatch):
+    """Eigen dossiers gaan mee, die van Okavango niet. De knop geldt voor alle versies en een
+    vernieuwing erft de keuze."""
+    from fastapi import HTTPException
+
+    from routers import research as rr
+
+    engine, maker = db
+    monkeypatch.setattr(rr, "async_session_maker", maker)
+    me, other = str(uuid.uuid4()), str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(text("INSERT INTO users (id) VALUES (CAST(:a AS uuid)), (CAST(:b AS uuid))"),
+                           {"a": me, "b": other})
+    user = {"id": me}
+
+    async def make(owner, parent=None):
+        async with maker() as s:
+            rid = await rr._create(s, "Vraag over software-inkoop", owner, parent_id=parent)
+        async with engine.begin() as conn:
+            await conn.execute(text("UPDATE research_runs SET status = 'done' WHERE id = CAST(:i AS uuid)"),
+                               {"i": rid})
+        return rid
+
+    async def listed():
+        async with maker() as s:
+            return {r["id"]: r["hindsight"] for r in await rr.internal_list(q="", limit=1000, session=s)}
+
+    async def toggle(rid, include, who=user):
+        async with maker() as s:
+            return await rr.set_hindsight(rid, rr.HindsightBody(include=include), session=s, user=who)
+
+    mine, okavango, theirs = await make(me), await make(None), await make(other)
+    assert await listed() == {mine: True, okavango: False, theirs: True}
+    assert (await rr.get_run(mine, user=user))["hindsight"] is True
+    assert (await rr.internal_get(okavango, include_findings=False, source_ref=None))["hindsight"] is False
+
+    # Vernieuwd via de website krijgt het een eigenaar, maar het blijft erbuiten.
+    fresh = await make(me, okavango)
+    assert (await listed())[fresh] is False
+
+    assert await toggle(mine, False) == {"hindsight": False}
+    newer = await make(me, mine)
+    assert (await listed())[newer] is False
+    await toggle(newer, True)
+    assert (await listed())[newer] is True
+    assert (await rr.get_run(mine, user=user))["hindsight"] is True
+    await toggle(newer, False)
+    async with maker() as s:
+        await rr.delete_run(newer, session=s, user=user)
+    assert (await listed())[mine] is False  # de vorige versie komt terug, maar gaat niet mee
+
+    with pytest.raises(HTTPException) as e:
+        await toggle(theirs, False)
+    assert e.value.status_code == 404 and (await listed())[theirs] is True
+
+
+async def test_hindsight_stays_off_for_old_refreshes_and_after_deleting_a_middle_version(db, monkeypatch):
+    from routers import research as rr
+
+    engine, maker = db
+    monkeypatch.setattr(rr, "async_session_maker", maker)
+    me = str(uuid.uuid4())
+    user = {"id": me}
+    async with engine.begin() as conn:
+        await conn.execute(text("INSERT INTO users (id) VALUES (CAST(:a AS uuid))"), {"a": me})
+
+    async def make(owner, parent=None):
+        async with maker() as s:
+            rid = await rr._create(s, "Vraag over software-inkoop", owner, parent_id=parent)
+        async with engine.begin() as conn:
+            await conn.execute(text("UPDATE research_runs SET status = 'done' WHERE id = CAST(:i AS uuid)"),
+                               {"i": rid})
+        return rid
+
+    async def listed():
+        async with maker() as s:
+            return {r["id"]: r["hindsight"] for r in await rr.internal_list(q="", limit=1000, session=s)}
+
+    async def delete(rid):
+        async with maker() as s:
+            await rr.delete_run(rid, session=s, user=user)
+
+    # Vernieuwing van een Okavango-dossier van vóór de knop: wel een eigenaar, geen keuze.
+    okavango = await make(None)
+    old = await make(me, okavango)
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE research_runs SET options = NULL WHERE id = CAST(:i AS uuid)"), {"i": old})
+    assert await listed() == {old: False}
+    await delete(okavango)
+    assert await listed() == {old: False}
+    await delete(old)
+
+    first = await make(me)
+    middle = await make(me, first)
+    last = await make(me, middle)
+    await delete(middle)
+    assert await listed() == {last: True}
+    async with maker() as s:
+        await rr.set_hindsight(last, rr.HindsightBody(include=False), session=s, user=user)
+    await delete(last)
+    assert await listed() == {first: False}
+
+
+async def test_followup_remembers_where_it_was_asked(db, monkeypatch):
+    from routers import research as rr
+
+    engine, maker = db
+    monkeypatch.setattr(rr, "async_session_maker", maker)
+    monkeypatch.setattr(rr, "_llm", lambda request: None)
+
+    seen = []
+
+    async def answer(llm, run, question):
+        seen.append([f["question"] for f in run.get("followups") or []])
+        return "Antwoord", "m"
+
+    monkeypatch.setattr(rr.rs, "ask", answer)
+    async with maker() as s:
+        rid = await rr._create(s, "Vraag over software-inkoop", None)
+    await rr.ask_run(rid, rr.AskBody(question="Via de site?"), None, user={"id": str(uuid.uuid4())})
+    await rr.internal_ask(rid, rr.AskBody(question="Via Okavango?"), None)
+    out = await rr.internal_get(rid, include_findings=False, source_ref=None)
+    assert [f["via"] for f in out["followups"]] == ["web", "okavango"]
+
+    # Een vraag op de website krijgt de Okavango-vraag niet mee, andersom mag wel.
+    await rr.ask_run(rid, rr.AskBody(question="Nog een via de site?"), None, user={"id": str(uuid.uuid4())})
+    await rr.internal_ask(rid, rr.AskBody(question="Nog een via Okavango?"), None)
+    assert seen[2] == ["Via de site?"] and len(seen[3]) == 3

@@ -1248,6 +1248,7 @@ export interface ResearchRun {
   sources: ResearchSource[] | null;
   models: Record<string, string> | null;
   followups: ResearchFollowup[] | null;
+  hindsight: boolean;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -1303,6 +1304,10 @@ export async function cancelResearchRun(id: string): Promise<void> {
 
 export async function deleteResearchRun(id: string): Promise<void> {
   await apiFetch(`/api/research/${id}`, { method: 'DELETE' });
+}
+
+export async function setResearchHindsight(id: string, include: boolean): Promise<void> {
+  await apiFetch(`/api/research/${id}/hindsight`, { ...jsonPost({ include }), method: 'PUT' });
 }
 
 export async function askResearchRun(id: string, question: string): Promise<ResearchFollowup> {

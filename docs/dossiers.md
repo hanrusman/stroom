@@ -111,13 +111,26 @@ Web (sessie):
   gevonden momenten; `pending: true` als het model nog kan zoeken
 - `POST /research/{id}/sources/{S12}/moments` — laat het model de overige
   momenten zoeken en bewaart ze
+- `PUT /research/{id}/hindsight` `{include}` — wel of niet naar Hindsight, voor alle
+  versies van het dossier
 
-Okavango (internal token): `GET/POST /internal/research`,
+Okavango en de Hindsight-import (internal token): `GET/POST /internal/research`,
 `GET /internal/research/{id}` (compact; `source_ref=S12` voor één bron),
 `POST /internal/research/{id}/ask`. Okavango heeft daarvoor de tools
 `find_stroom_dossiers`, `get_stroom_dossier`, `ask_stroom_dossier` en
 `start_stroom_dossier`. Starten gebeurt alleen na Han's akkoord: het kost
 modelgebruik.
+
+## Hindsight
+
+De dagelijkse import in `optiplex-stacks` (`hindsight/sync`) zet afgeronde dossiers in Hans
+geheugen. Met de knop *Laat buiten Hindsight* gaat een dossier niet mee, en verdwijnt het als
+het er al in stond. De keuze staat in `research_runs.options` (`{"hindsight": false}`) en gaat
+mee bij vernieuwen. Dossiers die Okavango startte, blijven standaard buiten Hindsight: die vraag
+komt uit een privégesprek. Om dezelfde reden gaan vervolgvragen alleen mee als ze op de
+website zijn gesteld (`"via": "web"`), niet die van Okavango of van vóór dit veld. Een vraag op
+de website krijgt eerdere Okavango-vragen ook niet als context mee. Vernieuwingen van vóór de
+knop blijven erbuiten tot je ze zelf aanzet.
 
 ## Config (env)
 
@@ -130,7 +143,8 @@ fallback-keten), `RESEARCH_SCREEN_MAX` (650), `RESEARCH_EXTRACT_MAX` (160),
 
 Migratie `028-research.sql`: `research_runs`, `research_candidates`,
 `research_findings`. Verwijderen van een run cascadeert naar kandidaten en
-bevindingen. Een vernieuwing blijft dan bestaan, met `parent_id` op NULL.
+bevindingen. Een vernieuwing blijft dan bestaan; `parent_id` schuift door naar de versie
+ervoor, of wordt NULL als die er niet is.
 
 Toegang: de web-routes tonen alleen je eigen dossiers plus dossiers zonder
 eigenaar (gestart via Okavango); een dossier van een ander geeft 404. Wordt een

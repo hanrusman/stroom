@@ -33,15 +33,26 @@ class NewRun(BaseModel):
     question: str = Field(min_length=10, max_length=1500)
 
 
+class HindsightBody(BaseModel):
+    include: bool
+
+
 class AskBody(BaseModel):
     question: str = Field(min_length=3, max_length=800)
 
 
-_LIST_SQL = """
+# Mag dit dossier naar Hans geheugen (Hindsight)? De keuze staat in options. Zonder keuze: ja,
+# behalve als Okavango het startte (geen eigenaar), want die vraag komt uit een privégesprek.
+# Een vernieuwing zonder keuze is van vóór de knop. Die kan van een Okavango-dossier komen, dus: nee.
+_HINDSIGHT = ("coalesce((r.options->>'hindsight')::boolean, "
+              "r.user_id IS NOT NULL AND r.parent_id IS NULL)")
+
+_LIST_SQL = f"""
     SELECT r.id::text, r.title, r.question, r.status, r.progress, r.parent_id::text,
            r.created_at, r.updated_at, r.finished_at, r.error,
            coalesce(jsonb_array_length(r.sources), 0) AS n_sources,
-           (SELECT count(*) FROM research_runs c WHERE c.parent_id = r.id) AS n_children
+           (SELECT count(*) FROM research_runs c WHERE c.parent_id = r.id) AS n_children,
+           {_HINDSIGHT} AS hindsight
     FROM research_runs r
 """
 
@@ -54,12 +65,21 @@ def _list_row(r) -> dict:
     return {"id": r[0], "title": r[1], "question": r[2], "status": r[3],
             "progress": r[4] or {}, "parent_id": r[5], "created_at": _iso(r[6]),
             "updated_at": _iso(r[7]), "finished_at": _iso(r[8]), "error": r[9],
-            "n_sources": r[10], "superseded": r[11] > 0}
+            "n_sources": r[10], "superseded": r[11] > 0, "hindsight": r[12]}
+
+
+def _hindsight(run: dict) -> bool:
+    """Zelfde regel als _HINDSIGHT, voor een run die al is opgehaald."""
+    keuze = (run.get("options") or {}).get("hindsight")
+    if keuze is not None:
+        return keuze
+    return run.get("user_id") is not None and run.get("parent_id") is None
 
 
 def _public_run(run: dict, *, full: bool = True) -> dict:
     out = {k: (_iso(v) if isinstance(v, datetime) else v) for k, v in run.items()
-           if k not in ("draft", "user_id")}
+           if k not in ("draft", "user_id", "options")}
+    out["hindsight"] = _hindsight(run)
     if not full:
         out.pop("sources", None)
         out.pop("critique", None)
@@ -76,9 +96,12 @@ def _start(request: Request, run_id: str) -> None:
 
 async def _create(session, question: str, user_id: Optional[str],
                   parent_id: Optional[str] = None) -> str:
-    row = (await session.exec(sa_text("""
-        INSERT INTO research_runs (question, user_id, parent_id, status, progress)
-        VALUES (:q, CAST(:u AS uuid), CAST(:p AS uuid), 'queued', '{"stage": "queued"}')
+    # Een vernieuwing houdt de Hindsight-keuze van het dossier dat hij vervangt.
+    row = (await session.exec(sa_text(f"""
+        INSERT INTO research_runs (question, user_id, parent_id, status, progress, options)
+        VALUES (:q, CAST(:u AS uuid), CAST(:p AS uuid), 'queued', '{{"stage": "queued"}}',
+                (SELECT jsonb_build_object('hindsight', {_HINDSIGHT})
+                 FROM research_runs r WHERE r.id = CAST(:p AS uuid)))
         RETURNING id::text
     """).bindparams(q=question.strip(), u=user_id, p=parent_id))).first()
     await session.commit()
@@ -108,6 +131,10 @@ async def _get(run_id: str, user: Optional[dict] = None) -> dict:
 async def _ask(request: Request, run_id: str, question: str,
                user: Optional[dict] = None) -> dict:
     run = await _get(run_id, user)
+    if user is not None:
+        # Het model leest eerdere vragen mee. Die van Okavango niet: dan kan een antwoord op de
+        # website, dat wel naar Hindsight gaat, niets uit een privégesprek overnemen.
+        run["followups"] = [f for f in run.get("followups") or [] if f.get("via") == "web"]
     try:
         answer, model = await rs.ask(_llm(request), run, question.strip())
     except ValueError as e:
@@ -115,7 +142,9 @@ async def _ask(request: Request, run_id: str, question: str,
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e)[:400])
     entry = {"question": question.strip(), "answer": answer, "model": model,
-             "at": datetime.now(timezone.utc).isoformat()}
+             "at": datetime.now(timezone.utc).isoformat(),
+             # Hindsight neemt alleen vragen van de website over, niet die uit Okavango-gesprekken.
+             "via": "web" if user is not None else "okavango"}
     async with async_session_maker() as s:
         await s.exec(sa_text("""
             UPDATE research_runs SET followups = coalesce(followups, '[]'::jsonb) || CAST(:e AS jsonb)
@@ -294,11 +323,40 @@ async def cancel_run(run_id: str, user=Depends(require_user)):
     return {"ok": True}
 
 
+@router.put("/research/{run_id}/hindsight")
+async def set_hindsight(run_id: str, body: HindsightBody,
+                        session=Depends(get_async_session), user=Depends(require_user)):
+    """Dit dossier wel of niet naar Hindsight. Geldt voor alle versies: verwijder je de nieuwste,
+    dan komt de vorige weer in beeld en die mag dan niet alsnog meegaan."""
+    await _get(run_id, user)
+    await session.exec(sa_text(f"""
+        WITH RECURSIVE versies AS (
+            SELECT id, parent_id FROM research_runs WHERE id = CAST(:i AS uuid)
+            UNION
+            SELECT x.id, x.parent_id FROM research_runs x
+            JOIN versies v ON x.parent_id = v.id OR x.id = v.parent_id
+        )
+        UPDATE research_runs r
+        SET options = coalesce(r.options, '{{}}'::jsonb) || jsonb_build_object('hindsight', CAST(:h AS boolean))
+        FROM versies v WHERE r.id = v.id AND {_OWNED}
+    """).bindparams(i=run_id, h=body.include, u=str(user["id"])))
+    await session.commit()
+    return {"hindsight": body.include}
+
+
 @router.delete("/research/{run_id}")
 async def delete_run(run_id: str, session=Depends(get_async_session), user=Depends(require_user)):
     run = await _get(run_id, user)
     if run["status"] not in rs.TERMINAL:
         raise HTTPException(status_code=409, detail="Stop het dossier eerst")
+    # Vernieuwingen schuiven door naar de versie hiervoor, met hun Hindsight-keuze. Anders valt de
+    # reeks uiteen en geldt de knop niet meer voor alle versies.
+    await session.exec(sa_text(f"""
+        UPDATE research_runs r
+        SET parent_id = (SELECT d.parent_id FROM research_runs d WHERE d.id = r.parent_id),
+            options = coalesce(r.options, '{{}}'::jsonb) || jsonb_build_object('hindsight', {_HINDSIGHT})
+        WHERE r.parent_id = CAST(:i AS uuid)
+    """).bindparams(i=run_id))
     await session.exec(sa_text(
         f"DELETE FROM research_runs r WHERE r.id = CAST(:i AS uuid) AND {_OWNED}")
         .bindparams(i=run_id, u=str(user["id"])))
@@ -342,7 +400,7 @@ async def to_obsidian(run_id: str, request: Request, user=Depends(require_user))
 
 
 @router.get("/internal/research")
-async def internal_list(q: str = Query("", max_length=200), limit: int = Query(20, ge=1, le=100),
+async def internal_list(q: str = Query("", max_length=200), limit: int = Query(20, ge=1, le=1000),
                         session=Depends(get_async_session)):
     """Dossiers, nieuwste eerst; met q een simpele zoekactie op titel/vraag.
     Vervangen dossiers (er bestaat een vernieuwing van) vallen weg."""
@@ -373,6 +431,7 @@ async def internal_get(run_id: str, include_findings: bool = False,
     out = {k: run.get(k) for k in ("id", "title", "question", "status", "progress", "error",
                                    "report", "followups")}
     out["finished_at"] = _iso(run.get("finished_at"))
+    out["hindsight"] = _hindsight(run)
     srcs = run.get("sources") or []
     if source_ref:
         srcs = [s for s in srcs if s["ref"] == source_ref]
