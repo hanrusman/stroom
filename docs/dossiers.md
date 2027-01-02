@@ -128,7 +128,9 @@ geheugen. Met de knop *Laat buiten Hindsight* gaat een dossier niet mee, en verd
 het er al in stond. De keuze staat in `research_runs.options` (`{"hindsight": false}`) en gaat
 mee bij vernieuwen. Dossiers die Okavango startte, blijven standaard buiten Hindsight: die vraag
 komt uit een privégesprek. Om dezelfde reden gaan vervolgvragen alleen mee als ze op de
-website zijn gesteld (`"via": "web"`), niet die van Okavango of van vóór dit veld.
+website zijn gesteld (`"via": "web"`), niet die van Okavango of van vóór dit veld. Een vraag op
+de website krijgt eerdere Okavango-vragen ook niet als context mee. Vernieuwingen van vóór de
+knop blijven erbuiten tot je ze zelf aanzet.
 
 ## Config (env)
 
@@ -141,7 +143,8 @@ fallback-keten), `RESEARCH_SCREEN_MAX` (650), `RESEARCH_EXTRACT_MAX` (160),
 
 Migratie `028-research.sql`: `research_runs`, `research_candidates`,
 `research_findings`. Verwijderen van een run cascadeert naar kandidaten en
-bevindingen. Een vernieuwing blijft dan bestaan, met `parent_id` op NULL.
+bevindingen. Een vernieuwing blijft dan bestaan; `parent_id` schuift door naar de versie
+ervoor, of wordt NULL als die er niet is.
 
 Toegang: de web-routes tonen alleen je eigen dossiers plus dossiers zonder
 eigenaar (gestart via Okavango); een dossier van een ander geeft 404. Wordt een

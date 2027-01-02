@@ -43,7 +43,9 @@ class AskBody(BaseModel):
 
 # Mag dit dossier naar Hans geheugen (Hindsight)? De keuze staat in options. Zonder keuze: ja,
 # behalve als Okavango het startte (geen eigenaar), want die vraag komt uit een privégesprek.
-_HINDSIGHT = "coalesce((r.options->>'hindsight')::boolean, r.user_id IS NOT NULL)"
+# Een vernieuwing zonder keuze is van vóór de knop. Die kan van een Okavango-dossier komen, dus: nee.
+_HINDSIGHT = ("coalesce((r.options->>'hindsight')::boolean, "
+              "r.user_id IS NOT NULL AND r.parent_id IS NULL)")
 
 _LIST_SQL = f"""
     SELECT r.id::text, r.title, r.question, r.status, r.progress, r.parent_id::text,
@@ -69,7 +71,9 @@ def _list_row(r) -> dict:
 def _hindsight(run: dict) -> bool:
     """Zelfde regel als _HINDSIGHT, voor een run die al is opgehaald."""
     keuze = (run.get("options") or {}).get("hindsight")
-    return keuze if keuze is not None else run.get("user_id") is not None
+    if keuze is not None:
+        return keuze
+    return run.get("user_id") is not None and run.get("parent_id") is None
 
 
 def _public_run(run: dict, *, full: bool = True) -> dict:
@@ -127,6 +131,10 @@ async def _get(run_id: str, user: Optional[dict] = None) -> dict:
 async def _ask(request: Request, run_id: str, question: str,
                user: Optional[dict] = None) -> dict:
     run = await _get(run_id, user)
+    if user is not None:
+        # Het model leest eerdere vragen mee. Die van Okavango niet: dan kan een antwoord op de
+        # website, dat wel naar Hindsight gaat, niets uit een privégesprek overnemen.
+        run["followups"] = [f for f in run.get("followups") or [] if f.get("via") == "web"]
     try:
         answer, model = await rs.ask(_llm(request), run, question.strip())
     except ValueError as e:
@@ -341,6 +349,14 @@ async def delete_run(run_id: str, session=Depends(get_async_session), user=Depen
     run = await _get(run_id, user)
     if run["status"] not in rs.TERMINAL:
         raise HTTPException(status_code=409, detail="Stop het dossier eerst")
+    # Vernieuwingen schuiven door naar de versie hiervoor, met hun Hindsight-keuze. Anders valt de
+    # reeks uiteen en geldt de knop niet meer voor alle versies.
+    await session.exec(sa_text(f"""
+        UPDATE research_runs r
+        SET parent_id = (SELECT d.parent_id FROM research_runs d WHERE d.id = r.parent_id),
+            options = coalesce(r.options, '{{}}'::jsonb) || jsonb_build_object('hindsight', {_HINDSIGHT})
+        WHERE r.parent_id = CAST(:i AS uuid)
+    """).bindparams(i=run_id))
     await session.exec(sa_text(
         f"DELETE FROM research_runs r WHERE r.id = CAST(:i AS uuid) AND {_OWNED}")
         .bindparams(i=run_id, u=str(user["id"])))
