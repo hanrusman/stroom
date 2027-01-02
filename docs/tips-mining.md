@@ -68,7 +68,57 @@ nieuwste eerst; `failed` items opnieuw na 24 uur, maximaal 3 pogingen.
 
 `title_key` = genormaliseerde titel: ASCII, lowercase, lidwoord vooraan weg
 (the/de/het/een/a/an), ondertitel na `: ( - – —` weg, alleen `[a-z0-9 ]`,
-telwoorden naar cijfers (zodat *Seven Powers* = *7 Powers*).
+telwoorden één t/m tien (Nederlands en Engels) naar cijfers (zodat *Seven Powers* =
+*7 Powers*). "Eén" met accent is altijd het telwoord; "een" zonder accent vooraan
+is een lidwoord.
+
+### Sleutels omzetten
+
+`title_key` staat opgeslagen in `tip_mentions`, `tip_works` en `tip_marks`. Wijzigt
+de sleutelregel (zoals toen zes, acht, negen, tien en "één" erbij kwamen), draai
+dan na het uitrollen van de nieuwe code eenmalig het omzetscript.
+
+1. Maak eerst een back-up van de drie tabellen:
+
+   ```bash
+   docker exec stroom-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" \
+     --data-only -t tip_mentions -t tip_works -t tip_marks' > tips-voor-omzetting.sql
+   ```
+
+2. Draai het script niet terwijl de tips-job loopt. Die leest sleutels, wacht tot
+   300 s op het model en schrijft dan in een nieuwe sessie; de tabelvergrendeling
+   van het script dekt die tussentijd niet. Controleer dat `running` op `false` staat
+   (de job start ook mee met de nightly-aanroep):
+
+   ```bash
+   docker exec stroom-api sh -c 'curl -s -H "x-stroom-internal-token: $STROOM_INTERNAL_TOKEN" \
+     http://localhost:8000/admin/cron/tips'
+   ```
+
+3. Kijk eerst wat er gaat gebeuren, en zet dan om:
+
+   ```bash
+   docker exec stroom-api python /app/scripts/rekey_tips.py --dry-run
+   docker exec stroom-api python /app/scripts/rekey_tips.py
+   ```
+
+Het script rekent de sleutels opnieuw uit met `title_key` op de opgeslagen titel,
+in één transactie, en mag vaker draaien. De uitvoer (ook van de dry run) toont
+elk verhuizend oordeel, elke splitsing en botsing, en elk oordeel dat daarna niet
+meer aan een getoond werk hangt ("Oordeel komt los").
+
+Een verificatie (`tip_works`) volgt de titels van haar vermeldingen; vallen die
+uiteen (*De nacht* en *Eén nacht*), dan krijgt elke sleutel het oordeel. Past de
+canonieke titel niet bij de sleutel van een kopie, dan vervallen daar titel en
+maker. Komen twee rijen op dezelfde sleutel:
+
+- `tip_works`: een eigen rij gaat voor op een kopie uit een splitsing; daarna de
+  rij waarvan de getoonde titel een oordeel heeft, het modeloordeel voor een
+  handmatige rij, `keep = true`, en de nieuwste.
+- `tip_marks`: het laatst bijgewerkte oordeel wint; een ontbrekende situatie of
+  maker komt van het oudere, en notities worden samengevoegd.
+
+Rijen die daarbij vervallen worden volledig in de uitvoer getoond.
 
 ## Ruisfilters (bij weergave, op vermeldingsniveau)
 

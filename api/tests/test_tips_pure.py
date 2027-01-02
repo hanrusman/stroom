@@ -1,6 +1,7 @@
 """Unit-tests voor tips-mining: vensters, normalisatie, parsing, ruisfilters en
 aggregatie (services/tips_helpers.py en services/tips_aggregate.py)."""
 import sys
+import unicodedata
 
 import pytest
 
@@ -251,3 +252,41 @@ def test_query_works_filters_facets_and_paging():
     page = query_works(works, sort="title", limit=1, offset=1)
     assert page["total"] == 3 and [w["title"] for w in page["works"]] == ["Dune"]
     assert query_works(works, source="Show B")["sources"] == [{"name": "Show B", "n": 1}]
+
+
+@pytest.mark.parametrize(("word", "digit"), [
+    ("een", "1"), ("twee", "2"), ("drie", "3"), ("vier", "4"), ("vijf", "5"), ("zes", "6"),
+    ("zeven", "7"), ("acht", "8"), ("negen", "9"), ("tien", "10"),
+    ("one", "1"), ("two", "2"), ("three", "3"), ("four", "4"), ("five", "5"), ("six", "6"),
+    ("seven", "7"), ("eight", "8"), ("nine", "9"), ("ten", "10"),
+])
+def test_title_key_telwoorden(word, digit):
+    # Midden in de titel: vooraan is "een" een lidwoord.
+    assert title_key(f"Zwanen {word} keer") == title_key(f"Zwanen {digit} keer")
+
+
+def test_title_key_zes_zwanen():
+    assert title_key("De zes zwanen") == title_key("De 6 zwanen") == "6 zwanen"
+
+
+@pytest.mark.parametrize("form", ["\u00e9\u00e9n", "E\u00e9n", "\u00c9\u00e9n", "\u00e9en"])
+@pytest.mark.parametrize("nf", ["NFC", "NFD"])
+def test_title_key_een_met_accent(form, nf):
+    assert title_key(unicodedata.normalize(nf, f"{form} nacht")) == "1 nacht"
+    assert title_key(unicodedata.normalize(nf, f"Nog {form} nacht")) == "nog 1 nacht"
+
+
+@pytest.mark.parametrize(("title", "key"), [
+    ("Een nacht", "nacht"), ("een nacht", "nacht"), ("Nog een nacht", "nog 1 nacht"),
+])
+def test_title_key_een_zonder_accent_ongewijzigd(title, key):
+    assert title_key(title) == key
+
+
+@pytest.mark.parametrize(("title", "kept"), [
+    ("Zes", True), ("Acht", True), ("Negen", True), ("Seven", True), ("\u00c9\u00e9n", True),
+    ("Tien", True), ("10", True), ("X", False), ("6", False), ("De X", False),
+    ("E\u00e9n X", True), ("E\u00e9n 9", True), ("Een", True), ("The One", True),
+])
+def test_clean_tips_lengte_op_titel(title, kept):
+    assert bool(clean_tips({"tips": [{"title": title, "category": "book"}]})) is kept
