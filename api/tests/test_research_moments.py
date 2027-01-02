@@ -2,6 +2,8 @@
 import json
 import sys
 
+import pytest
+
 sys.path.insert(0, "/app")
 
 from services import research_moments as rm  # noqa: E402
@@ -24,7 +26,18 @@ def test_locate_quotes_finds_verbatim_quotes_across_segments():
         "Apple houdt zijn besturingssysteem gesloten",                     # parafrase/vertaling
         "",
     ])
-    assert out == [31.5, 34.0, 65.0, None, None]
+    # Het tweede citaat begint één woord ("and") ná het segmentbegin: 4 van de 47 tekens.
+    assert out[0] == 31.5
+    assert out[1] == pytest.approx(34.0 + 5.0 * 4 / 47)
+    assert out[2:] == [65.0, None, None]
+
+
+def test_word_starts_spread_over_segment():
+    seg = {"start": 10.0, "end": 20.0, "text": "aaaa b"}
+    assert rm.word_starts(seg, ["aaaa", "b"]) == [10.0, pytest.approx(10.0 + 10.0 * 5 / 7)]
+    # Zonder (bruikbaar) eind: alle woorden op het segmentbegin, zoals voorheen.
+    assert rm.word_starts({"start": 3.0}, ["a", "b"]) == [3.0, 3.0]
+    assert rm.word_starts({"start": 3.0, "end": 2.0}, ["a", "b"]) == [3.0, 3.0]
 
 
 def test_locate_quotes_without_segments():
@@ -103,3 +116,10 @@ async def test_locate_moments_skips_model_when_all_exact_or_no_transcript():
     assert out == [{"t": 65.0, "exact": True}] and model is None and not llm.prompts
     out, model = await rm.locate_moments(llm, [], [{"claim": "x"}], models=["m1"])
     assert out == [None] and model is None and not llm.prompts
+
+
+def test_fresh_exact_overrides_cached_quotes_only():
+    from routers.research import _fresh_exact
+    cached = [{"t": 30.0, "exact": True}, {"t": 60.0, "exact": False}, None]
+    assert _fresh_exact(cached, [41.2, None, None]) == [
+        {"t": 41.2, "exact": True}, {"t": 60.0, "exact": False}, None]
