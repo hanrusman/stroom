@@ -111,13 +111,24 @@ Web (sessie):
   gevonden momenten; `pending: true` als het model nog kan zoeken
 - `POST /research/{id}/sources/{S12}/moments` — laat het model de overige
   momenten zoeken en bewaart ze
+- `PUT /research/{id}/hindsight` `{include}` — wel of niet naar Hindsight, voor alle
+  versies van het dossier
 
-Okavango (internal token): `GET/POST /internal/research`,
+Okavango en de Hindsight-import (internal token): `GET/POST /internal/research`,
 `GET /internal/research/{id}` (compact; `source_ref=S12` voor één bron),
 `POST /internal/research/{id}/ask`. Okavango heeft daarvoor de tools
 `find_stroom_dossiers`, `get_stroom_dossier`, `ask_stroom_dossier` en
 `start_stroom_dossier`. Starten gebeurt alleen na Han's akkoord: het kost
 modelgebruik.
+
+## Hindsight
+
+De dagelijkse import in `optiplex-stacks` (`hindsight/sync`) zet afgeronde dossiers in Hans
+geheugen. Met de knop *Laat buiten Hindsight* gaat een dossier niet mee, en verdwijnt het als
+het er al in stond. De keuze staat in `research_runs.options` (`{"hindsight": false}`) en gaat
+mee bij vernieuwen. Dossiers die Okavango startte, blijven standaard buiten Hindsight: die vraag
+komt uit een privégesprek. Om dezelfde reden gaan vervolgvragen alleen mee als ze op de
+website zijn gesteld (`"via": "web"`), niet die van Okavango of van vóór dit veld.
 
 ## Config (env)
 

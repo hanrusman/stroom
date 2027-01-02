@@ -3,14 +3,14 @@ import type { FormEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import {
-  ArrowLeft, Check, Download, ExternalLink, FileText, Loader2, MessageSquare, NotebookPen,
+  ArrowLeft, Brain, Check, Download, ExternalLink, FileText, Loader2, MessageSquare, NotebookPen,
   Play, RefreshCw, Send, Square, Trash2, Video, X,
 } from 'lucide-react';
 import {
   askResearchRun, cancelResearchRun, createResearchRun, deleteResearchRun,
   exportResearchToObsidian, fetchResearchFunnel, fetchResearchMarkdown, fetchResearchRun,
   fetchResearchRuns, fetchResearchSourceMedia, locateResearchMoments, refreshResearchRun,
-  resumeResearchRun,
+  resumeResearchRun, setResearchHindsight,
 } from './api';
 import type {
   ResearchFinding, ResearchFunnelRow, ResearchListItem, ResearchMoment, ResearchRun, ResearchSource,
@@ -335,6 +335,22 @@ function RunView({ id, onBack, onOpenRun, onOpenItem }: {
               </button>
             </>
           )}
+          <button type="button" aria-pressed={!run.hindsight} disabled={busy !== null}
+            className={run.hindsight ? actionBtn : `${actionBtn} !border-brand-accent !text-brand-accent`}
+            title={run.hindsight
+              ? 'Dit dossier gaat bij de volgende dagelijkse import naar je geheugen (Hindsight). Klik om het erbuiten te laten.'
+              : 'Dit dossier blijft buiten je geheugen (Hindsight). Klik om het weer mee te laten gaan.'}
+            onClick={() => act('hindsight', async () => {
+              const include = !run.hindsight;
+              await setResearchHindsight(run.id, include);
+              await load();
+              setNotice(include
+                ? 'Gaat bij de volgende dagelijkse import naar Hindsight.'
+                : 'Blijft buiten Hindsight. Stond het er al in, dan verdwijnt het bij de volgende dagelijkse import.');
+            })}>
+            {busy === 'hindsight' ? <Loader2 size={13} className="animate-spin" /> : run.hindsight ? <Brain size={13} /> : <Check size={13} />}
+            {run.hindsight ? 'Laat buiten Hindsight' : 'Buiten Hindsight'}
+          </button>
           {!isRunning(run.status) && (
             <button type="button" className={actionBtn} disabled={busy !== null}
               onClick={() => { if (window.confirm('Dit dossier verwijderen?')) void act('delete', async () => { await deleteResearchRun(run.id); onBack(); }); }}>
